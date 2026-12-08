@@ -1,0 +1,29 @@
+{
+  "api_version": "tamtree.dev/v1",
+  "flow_type": "pipeline",
+  "nodes": [
+    {
+      "id": "start",
+      "type": "tamtree.manual_trigger",
+      "position": [0.0, 0.0]
+    },
+    {
+      "id": "explode",
+      "type": "tamtree.set",
+      "position": [200.0, 0.0],
+      "params": {"fields": {"oops": "{{ $json['missing']['deeper'] }}"}},
+      "settings": {"on_error": "continue"}
+    },
+    {
+      "id": "handled",
+      "type": "tamtree.set",
+      "position": [400.0, 0.0],
+      "params": {"fields": {"handled": "yes"}}
+    }
+  ],
+  "connections": [
+    {"from_node": "start", "to_node": "explode"},
+    {"from_node": "explode", "to_node": "handled"}
+  ],
+  "nodes_in_order": ["start", "explode", "handled"]
+}

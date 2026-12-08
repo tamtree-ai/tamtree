@@ -1,0 +1,229 @@
+import datetime
+from collections.abc import Mapping
+from typing import Any, TypeVar, Union, cast
+
+from attrs import define as _attrs_define
+from attrs import field as _attrs_field
+from dateutil.parser import isoparse
+
+from ..types import UNSET, Unset
+
+T = TypeVar("T", bound="DocumentOut")
+
+
+@_attrs_define
+class DocumentOut:
+    """
+    Attributes:
+        chunk_count (int):
+        created_at (datetime.datetime):
+        error (str):
+        id (str):
+        ingest_stage (str):
+        kb_id (str):
+        mime_type (str):
+        parent_document_id (Union[None, str]):
+        run_id (Union[None, str]):
+        source_kind (str):
+        source_version (Union[None, int]):
+        status (str):
+        tags (list[str]):
+        title (str):
+        updated_at (datetime.datetime):
+        uri (str):
+        warning (str):
+        asset_id (Union[None, Unset, str]):
+    """
+
+    chunk_count: int
+    created_at: datetime.datetime
+    error: str
+    id: str
+    ingest_stage: str
+    kb_id: str
+    mime_type: str
+    parent_document_id: Union[None, str]
+    run_id: Union[None, str]
+    source_kind: str
+    source_version: Union[None, int]
+    status: str
+    tags: list[str]
+    title: str
+    updated_at: datetime.datetime
+    uri: str
+    warning: str
+    asset_id: Union[None, Unset, str] = UNSET
+    additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
+
+    def to_dict(self) -> dict[str, Any]:
+        chunk_count = self.chunk_count
+
+        created_at = self.created_at.isoformat()
+
+        error = self.error
+
+        id = self.id
+
+        ingest_stage = self.ingest_stage
+
+        kb_id = self.kb_id
+
+        mime_type = self.mime_type
+
+        parent_document_id: Union[None, str]
+        parent_document_id = self.parent_document_id
+
+        run_id: Union[None, str]
+        run_id = self.run_id
+
+        source_kind = self.source_kind
+
+        source_version: Union[None, int]
+        source_version = self.source_version
+
+        status = self.status
+
+        tags = self.tags
+
+        title = self.title
+
+        updated_at = self.updated_at.isoformat()
+
+        uri = self.uri
+
+        warning = self.warning
+
+        asset_id: Union[None, Unset, str]
+        if isinstance(self.asset_id, Unset):
+            asset_id = UNSET
+        else:
+            asset_id = self.asset_id
+
+        field_dict: dict[str, Any] = {}
+        field_dict.update(self.additional_properties)
+        field_dict.update(
+            {
+                "chunk_count": chunk_count,
+                "created_at": created_at,
+                "error": error,
+                "id": id,
+                "ingest_stage": ingest_stage,
+                "kb_id": kb_id,
+                "mime_type": mime_type,
+                "parent_document_id": parent_document_id,
+                "run_id": run_id,
+                "source_kind": source_kind,
+                "source_version": source_version,
+                "status": status,
+                "tags": tags,
+                "title": title,
+                "updated_at": updated_at,
+                "uri": uri,
+                "warning": warning,
+            }
+        )
+        if asset_id is not UNSET:
+            field_dict["asset_id"] = asset_id
+
+        return field_dict
+
+    @classmethod
+    def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        d = dict(src_dict)
+        chunk_count = d.pop("chunk_count")
+
+        created_at = isoparse(d.pop("created_at"))
+
+        error = d.pop("error")
+
+        id = d.pop("id")
+
+        ingest_stage = d.pop("ingest_stage")
+
+        kb_id = d.pop("kb_id")
+
+        mime_type = d.pop("mime_type")
+
+        def _parse_parent_document_id(data: object) -> Union[None, str]:
+            if data is None:
+                return data
+            return cast(Union[None, str], data)
+
+        parent_document_id = _parse_parent_document_id(d.pop("parent_document_id"))
+
+        def _parse_run_id(data: object) -> Union[None, str]:
+            if data is None:
+                return data
+            return cast(Union[None, str], data)
+
+        run_id = _parse_run_id(d.pop("run_id"))
+
+        source_kind = d.pop("source_kind")
+
+        def _parse_source_version(data: object) -> Union[None, int]:
+            if data is None:
+                return data
+            return cast(Union[None, int], data)
+
+        source_version = _parse_source_version(d.pop("source_version"))
+
+        status = d.pop("status")
+
+        tags = cast(list[str], d.pop("tags"))
+
+        title = d.pop("title")
+
+        updated_at = isoparse(d.pop("updated_at"))
+
+        uri = d.pop("uri")
+
+        warning = d.pop("warning")
+
+        def _parse_asset_id(data: object) -> Union[None, Unset, str]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(Union[None, Unset, str], data)
+
+        asset_id = _parse_asset_id(d.pop("asset_id", UNSET))
+
+        document_out = cls(
+            chunk_count=chunk_count,
+            created_at=created_at,
+            error=error,
+            id=id,
+            ingest_stage=ingest_stage,
+            kb_id=kb_id,
+            mime_type=mime_type,
+            parent_document_id=parent_document_id,
+            run_id=run_id,
+            source_kind=source_kind,
+            source_version=source_version,
+            status=status,
+            tags=tags,
+            title=title,
+            updated_at=updated_at,
+            uri=uri,
+            warning=warning,
+            asset_id=asset_id,
+        )
+
+        document_out.additional_properties = d
+        return document_out
+
+    @property
+    def additional_keys(self) -> list[str]:
+        return list(self.additional_properties.keys())
+
+    def __getitem__(self, key: str) -> Any:
+        return self.additional_properties[key]
+
+    def __setitem__(self, key: str, value: Any) -> None:
+        self.additional_properties[key] = value
+
+    def __delitem__(self, key: str) -> None:
+        del self.additional_properties[key]
+
+    def __contains__(self, key: str) -> bool:
+        return key in self.additional_properties

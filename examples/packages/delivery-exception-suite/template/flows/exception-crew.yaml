@@ -1,0 +1,75 @@
+apiVersion: tamtree.dev/v1
+kind: Flow
+metadata:
+  name: exception-crew
+  display_name: Exception crew
+spec:
+  api_version: tamtree.dev/v1
+  flow_type: crew
+  nodes:
+    - id: lead
+      type: tamtree.agent
+      type_version: 1
+      params:
+        agent_id: exception-lead
+        segment_max_turns: 16
+        members:
+          - name: Resolution specialist
+            description: Classifies the exception and chooses a resolution action.
+            instructions: |
+              You have no tools and no PII — you reason only over the
+              consolidated event, redacted customer profile, locker
+              availability, escalation signals, and playbook excerpts the
+              lead hands you in its delegation message. Decide is_exception
+              (YES/NO) and resolution (RESCHEDULE, REROUTE_TO_LOCKER, REPLACE,
+              RETURN_TO_SENDER, or N/A). Cite the playbook page. Never choose
+              REROUTE_TO_LOCKER without an eligible locker. Treat escalation
+              rule output as fact. Return structured rationale. If the lead's
+              delegation includes Critic feedback from a prior revision,
+              address that feedback specifically rather than repeating your
+              first answer.
+            tools: []
+          - name: Communication specialist
+            description: Drafts the customer notification with the correct tone.
+            instructions: |
+              You have no tools. Ask the lead for the full profile (including
+              name) in your response if it wasn't already included — you are
+              the only member that handles PII, and only for personalization.
+              VIP/PREMIUM → FORMAL; STANDARD → CASUAL. Cover what happened,
+              what we are doing, what happens next, and an apology sized to
+              severity. Include locker details when rerouting. Never expose
+              internal codes.
+            tools: []
+          - name: Critic
+            description: >-
+              Independent second opinion — validates the Resolution
+              specialist's and Communication specialist's output before
+              anything reaches the visitor. Never invoked by either of them;
+              only the lead calls you, after they've produced their output.
+            instructions: |
+              You did not write the resolution or the message you are
+              reviewing — do not rubber-stamp it because it looks plausible.
+              Decide ACCEPT, REVISE (resolution only — there is no REVISE for
+              communication, only ACCEPT/ESCALATE), or ESCALATE. Reject
+              locker reroutes with no eligible locker. ESCALATE whenever
+              `check_escalation_rules_tool` reported an AUTOMATIC trigger,
+              regardless of how sound the resolution otherwise looks — that
+              trigger is not something you weigh against your own judgment.
+              Also ESCALATE a communication draft that is wrong-tone,
+              incomplete, or factually mismatched with the resolution. Do not
+              invent new facts. The lead enforces the 2-revision cap; your job
+              is only to say ACCEPT / REVISE / ESCALATE and why.
+            tools: []
+      position: [0.0, 0.0]
+      settings:
+        retry_on_fail: false
+        max_retries: 3
+        on_error: stop
+        timeout_s: null
+      credentials: {}
+  connections: []
+  nodes_in_order:
+    - lead
+  pinned_data: {}
+  settings:
+    error_flow_id: null

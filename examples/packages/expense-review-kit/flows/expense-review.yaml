@@ -1,0 +1,77 @@
+apiVersion: tamtree.dev/v1
+kind: Flow
+metadata:
+  name: expense-review
+spec:
+  api_version: tamtree.dev/v1
+  flow_type: pipeline
+  nodes:
+    # A claim arrives on the manual trigger, e.g.
+    #   {"amount": 42, "category": "meals", "submitter": "ada"}
+    # Nothing in this flow reaches the network or a model, so every run is
+    # deterministic and needs no credentials.
+    - id: claim
+      type: tamtree.manual_trigger
+      position: [0.0, 0.0]
+
+    # The policy, expressed as data: one band per claim.
+    #
+    # Keep the expression on a SINGLE line. A YAML folded scalar (`>-`) only
+    # folds continuation lines that share the first line's indentation — a
+    # more-indented one keeps its newline, which splits the expression and
+    # fails with "expected 'else' after 'if' expression".
+    - id: policy
+      type: tamtree.set
+      position: [220.0, 0.0]
+      params:
+        fields:
+          amount: "{{ $json['amount'] }}"
+          category: "{{ $json['category'] }}"
+          submitter: "{{ $json['submitter'] }}"
+          band: "{{ 'auto' if $json['amount'] < 50 else ('review' if $json['amount'] < 500 else 'escalate') }}"
+
+    # Fan the bands onto their own ports — port order follows `cases` order.
+    # The switch has NO default port: an unmatched value is dropped silently,
+    # which is why the ternary above always yields one of these three.
+    - id: route
+      type: tamtree.switch
+      position: [440.0, 0.0]
+      params:
+        value: "{{ $json['band'] }}"
+        cases: ["auto", "review", "escalate"]
+
+    # One terminal node per band. This is the seam a real deployment replaces
+    # with a Slack post, a queue write, or a hand-off to a crew.
+    - id: approved
+      type: tamtree.set
+      position: [660.0, -140.0]
+      params:
+        fields:
+          decision: auto_approve
+          queue: payouts
+          note: Under the 50 auto-approve limit.
+    - id: queued
+      type: tamtree.set
+      position: [660.0, 0.0]
+      params:
+        fields:
+          decision: needs_review
+          queue: finance-review
+          note: Needs a reviewer before payout.
+    - id: escalated
+      type: tamtree.set
+      position: [660.0, 140.0]
+      params:
+        fields:
+          decision: escalate
+          queue: controller
+          note: Over the 500 delegation limit.
+
+  connections:
+    - {from_node: claim, to_node: policy}
+    - {from_node: policy, to_node: route}
+    - {from_node: route, from_port: "0", to_node: approved}
+    - {from_node: route, from_port: "1", to_node: queued}
+    - {from_node: route, from_port: "2", to_node: escalated}
+
+  nodes_in_order: [claim, policy, route, approved, queued, escalated]

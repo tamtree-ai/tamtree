@@ -1,0 +1,98 @@
+[
+  {
+    "customer_id": "CUST-001",
+    "name": "John Smith",
+    "tier": "VIP",
+    "preferred_channel": "EMAIL",
+    "exceptions_last_90d": 5,
+    "active_credit": 15.0
+  },
+  {
+    "customer_id": "CUST-002",
+    "name": "Jane Doe",
+    "tier": "PREMIUM",
+    "preferred_channel": "EMAIL",
+    "exceptions_last_90d": 2,
+    "active_credit": 0.0
+  },
+  {
+    "customer_id": "CUST-003",
+    "name": "Robert Johnson",
+    "tier": "STANDARD",
+    "preferred_channel": "SMS",
+    "exceptions_last_90d": 0,
+    "active_credit": 0.0
+  },
+  {
+    "customer_id": "CUST-004",
+    "name": "Maria Garcia",
+    "tier": "VIP",
+    "preferred_channel": "EMAIL",
+    "exceptions_last_90d": 1,
+    "active_credit": 10.0
+  },
+  {
+    "customer_id": "CUST-005",
+    "name": "David Wilson",
+    "tier": "STANDARD",
+    "preferred_channel": "SMS",
+    "exceptions_last_90d": 0,
+    "active_credit": 0.0
+  },
+  {
+    "customer_id": "CUST-006",
+    "name": "Sarah Brown",
+    "tier": "PREMIUM",
+    "preferred_channel": "EMAIL",
+    "exceptions_last_90d": 3,
+    "active_credit": 5.0
+  },
+  {
+    "customer_id": "CUST-007",
+    "name": "Michael Lee",
+    "tier": "STANDARD",
+    "preferred_channel": "SMS",
+    "exceptions_last_90d": 1,
+    "active_credit": 0.0
+  },
+  {
+    "customer_id": "CUST-008",
+    "name": "Emily Davis",
+    "tier": "VIP",
+    "preferred_channel": "EMAIL",
+    "exceptions_last_90d": 4,
+    "active_credit": 20.0
+  },
+  {
+    "customer_id": "CUST-009",
+    "name": "James Taylor",
+    "tier": "STANDARD",
+    "preferred_channel": "SMS",
+    "exceptions_last_90d": 0,
+    "active_credit": 0.0
+  },
+  {
+    "customer_id": "CUST-010",
+    "name": "Lisa Anderson",
+    "tier": "PREMIUM",
+    "preferred_channel": "EMAIL",
+    "exceptions_last_90d": 2,
+    "active_credit": 0.0
+  },
+  {
+    "customer_id": "CUST-011",
+    "name": "Thomas Martin",
+    "tier": "STANDARD",
+    "preferred_channel": "SMS",
+    "exceptions_last_90d": 6,
+    "active_credit": 0.0
+  },
+  {
+    "customer_id": "CUST-012",
+    "name": "Karen White",
+    "tier": "PREMIUM",
+    "preferred_channel": "EMAIL",
+    "exceptions_last_90d": 1,
+    "active_credit": 3.5
+  }
+]

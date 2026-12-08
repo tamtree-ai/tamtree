@@ -1,0 +1,15 @@
+{
+  "expect_errors": [{"node_id": "a", "contains": "cycle"}],
+  "definition": {
+    "flow_type": "pipeline",
+    "nodes": [
+      {"id": "a", "type": "test.set", "position": [0, 0]},
+      {"id": "b", "type": "test.set", "position": [220, 0]}
+    ],
+    "connections": [
+      {"from_node": "a", "to_node": "b"},
+      {"from_node": "b", "to_node": "a"}
+    ],
+    "nodes_in_order": ["a", "b"]
+  }
+}

@@ -1,0 +1,144 @@
+{
+  "$id": "https://tamtree.dev/schemas/KnowledgeBase.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "apiVersion": {
+      "const": "tamtree.dev/v1"
+    },
+    "kind": {
+      "const": "KnowledgeBase"
+    },
+    "metadata": {
+      "additionalProperties": false,
+      "properties": {
+        "display_name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Display Name"
+        },
+        "managed_by": {
+          "anyOf": [
+            {
+              "const": "code",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Managed By"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "title": "ResourceMeta",
+      "type": "object"
+    },
+    "spec": {
+      "additionalProperties": false,
+      "description": "A KnowledgeBase resource's `spec` \u2014 config only.\n\nEmbedding profiles are environment-specific and documents re-ingest on the\nimporter's side, so neither travels in a package.",
+      "properties": {
+        "chunk_overlap_pct": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Chunk Overlap Pct"
+        },
+        "chunk_target_tokens": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Chunk Target Tokens"
+        },
+        "description": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Description"
+        },
+        "retriever_filters": {
+          "additionalProperties": true,
+          "title": "Retriever Filters",
+          "type": "object"
+        },
+        "retriever_min_score": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Retriever Min Score"
+        },
+        "retriever_mode": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Retriever Mode"
+        },
+        "retriever_top_k": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Retriever Top K"
+        }
+      },
+      "title": "KnowledgeBaseSpec",
+      "type": "object"
+    }
+  },
+  "required": [
+    "apiVersion",
+    "kind",
+    "metadata"
+  ],
+  "title": "Tamtree KnowledgeBase resource",
+  "type": "object"
+}

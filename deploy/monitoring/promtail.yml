@@ -1,0 +1,31 @@
+# Promtail: ship the Docker json-file logs to Loki (`logs` profile).
+#
+# Reads the same rotated files capped at 10 MB x 5 per service, so this
+# adds no unbounded disk growth of its own.
+
+server:
+  http_listen_port: 9080
+  grpc_listen_port: 0
+
+positions:
+  filename: /tmp/positions.yaml
+
+clients:
+  - url: http://loki:3100/loki/api/v1/push
+
+scrape_configs:
+  - job_name: docker
+    docker_sd_configs:
+      - host: unix:///var/run/docker.sock
+        refresh_interval: 15s
+    relabel_configs:
+      # Compose service name as the label operators actually search by.
+      - source_labels: ["__meta_docker_container_label_com_docker_compose_service"]
+        target_label: service
+      - source_labels: ["__meta_docker_container_name"]
+        target_label: container
+      # Only this deployment's containers; a developer's other stacks are
+      # their own business.
+      - source_labels: ["__meta_docker_container_label_com_docker_compose_project"]
+        regex: tamtree
+        action: keep

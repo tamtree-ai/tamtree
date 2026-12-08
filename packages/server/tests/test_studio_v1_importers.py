@@ -1,0 +1,139 @@
+"""`studio` and `v1` are route modules, and
+should not also be libraries. When other modules import them, they cannot be
+split, reordered or reasoned about alone, and new shared logic keeps landing in
+them (the 35 copies of the tenant transaction helper are one result).
+
+New code imports neither: shared logic goes to a module that imports neither.
+`ALLOWED` is today's importers, and it can only shrink. A module that stops
+importing them must leave the list (the second test fails until it does), and a
+new importer fails the first. Function-level imports count, since that is how a
+circular dependency hides. A pytest guard rather than an import-linter contract,
+because a `forbidden` contract cannot express "this package may not import two
+of its own modules" with a shrinking allowlist.
+"""
+
+import ast
+from pathlib import Path
+
+import tamtree_server
+
+SERVER = Path(tamtree_server.__file__).parent
+TARGETS = frozenset({"tamtree_server.studio", "tamtree_server.v1"})
+#: Composition roots: they mount the routers, which is their job.
+ROOTS = frozenset({"tamtree_server.app", "tamtree_server.webhook_app", "tamtree_server.cli"})
+
+#: Today's importers (2026-11-19) and what each imports. Only ever remove.
+ALLOWED: dict[str, set[str]] = {
+    "tamtree_server.account_api": {"tamtree_server.v1"},
+    "tamtree_server.agents_api": {"tamtree_server.v1"},
+    "tamtree_server.app": {"tamtree_server.studio", "tamtree_server.v1"},
+    "tamtree_server.app_runtime_api": {"tamtree_server.v1"},
+    "tamtree_server.apps_api": {"tamtree_server.v1"},
+    "tamtree_server.assets_api": {"tamtree_server.v1"},
+    "tamtree_server.attach_checks": {"tamtree_server.v1"},
+    "tamtree_server.auth": {"tamtree_server.v1"},
+    "tamtree_server.authz": {"tamtree_server.v1"},
+    "tamtree_server.authz_api": {"tamtree_server.v1"},
+    "tamtree_server.budgets_api": {"tamtree_server.v1"},
+    "tamtree_server.callbacks": {"tamtree_server.v1"},
+    "tamtree_server.change_proposals_api": {"tamtree_server.v1"},
+    "tamtree_server.code_egress_api": {"tamtree_server.v1"},
+    "tamtree_server.composer_api": {"tamtree_server.v1"},
+    "tamtree_server.credentials_api": {"tamtree_server.v1"},
+    "tamtree_server.draft_history": {"tamtree_server.v1"},
+    "tamtree_server.edit_lock": {"tamtree_server.v1"},
+    "tamtree_server.email_settings_api": {"tamtree_server.v1"},
+    "tamtree_server.endusers_api": {"tamtree_server.v1"},
+    "tamtree_server.evals_api": {"tamtree_server.v1"},
+    "tamtree_server.extensions_api": {"tamtree_server.v1"},
+    "tamtree_server.feedback_api": {"tamtree_server.v1"},
+    "tamtree_server.flow_refs": {"tamtree_server.v1"},
+    "tamtree_server.functions_api": {"tamtree_server.v1"},
+    "tamtree_server.git_sync": {"tamtree_server.studio", "tamtree_server.v1"},
+    "tamtree_server.guardrails_api": {"tamtree_server.v1"},
+    "tamtree_server.insights_api": {"tamtree_server.v1"},
+    "tamtree_server.keys_api": {"tamtree_server.v1"},
+    "tamtree_server.knowledge_api": {"tamtree_server.v1"},
+    "tamtree_server.mcp.tools.catalog": {"tamtree_server.v1"},
+    "tamtree_server.mcp.tools.flows": {"tamtree_server.studio", "tamtree_server.v1"},
+    "tamtree_server.mcp.tools.runs": {"tamtree_server.v1"},
+    "tamtree_server.memories_api": {"tamtree_server.v1"},
+    "tamtree_server.model_collections_api": {"tamtree_server.v1"},
+    "tamtree_server.models_api": {"tamtree_server.v1"},
+    "tamtree_server.oauth_api": {"tamtree_server.v1"},
+    "tamtree_server.observability_api": {"tamtree_server.v1"},
+    "tamtree_server.organization_api": {"tamtree_server.v1"},
+    "tamtree_server.personas_api": {"tamtree_server.v1"},
+    "tamtree_server.plugin_set_api": {"tamtree_server.v1"},
+    "tamtree_server.plugins_api": {"tamtree_server.v1"},
+    "tamtree_server.policies_api": {"tamtree_server.v1"},
+    "tamtree_server.privacy_api": {"tamtree_server.v1"},
+    "tamtree_server.publishing": {"tamtree_server.v1"},
+    "tamtree_server.records_api": {"tamtree_server.v1"},
+    "tamtree_server.search_api": {"tamtree_server.v1"},
+    "tamtree_server.seed": {"tamtree_server.v1"},
+    "tamtree_server.skillgen_gateway": {"tamtree_server.v1"},
+    "tamtree_server.skills_api": {"tamtree_server.v1"},
+    "tamtree_server.sync_api": {"tamtree_server.v1"},
+    "tamtree_server.template_io": {"tamtree_server.studio", "tamtree_server.v1"},
+    "tamtree_server.templates_api": {"tamtree_server.v1"},
+    "tamtree_server.tools_api": {"tamtree_server.v1"},
+    "tamtree_server.turn_try_api": {"tamtree_server.v1"},
+    "tamtree_server.v1_authoring": {"tamtree_server.studio", "tamtree_server.v1"},
+    "tamtree_server.v1_evals": {"tamtree_server.v1"},
+    "tamtree_server.vector_store_connections": {"tamtree_server.v1"},
+    "tamtree_server.widget_runtime": {"tamtree_server.v1"},
+    "tamtree_server.widgets_api": {"tamtree_server.v1"},
+    "tamtree_server.workspace_api": {"tamtree_server.v1"},
+}
+
+
+def _module(path: Path) -> str:
+    parts = list(path.relative_to(SERVER.parent).with_suffix("").parts)
+    if parts[-1] == "__init__":
+        parts.pop()
+    return ".".join(parts)
+
+
+def importers() -> dict[str, set[str]]:
+    found: dict[str, set[str]] = {}
+    for path in sorted(SERVER.rglob("*.py")):
+        if "migrations" in path.parts:
+            continue
+        name = _module(path)
+        if name in TARGETS:
+            continue
+        for node in ast.walk(ast.parse(path.read_text())):
+            hits: set[str] = set()
+            if isinstance(node, ast.Import):
+                hits = {alias.name for alias in node.names if alias.name in TARGETS}
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                if node.module in TARGETS:
+                    hits = {node.module}
+                elif node.module == "tamtree_server":
+                    hits = {f"tamtree_server.{alias.name}" for alias in node.names} & TARGETS
+            if hits:
+                found.setdefault(name, set()).update(hits)
+    return found
+
+
+def test_no_new_module_imports_studio_or_v1() -> None:
+    new = {
+        name: sorted(imports - ALLOWED.get(name, set()))
+        for name, imports in importers().items()
+        if name not in ROOTS and imports - ALLOWED.get(name, set())
+    }
+    assert not new, (
+        f"new importers of studio/v1: {new}. Move the shared code to a module that "
+        "imports neither, and import it from there."
+    )
+
+
+def test_the_allowlist_only_shrinks() -> None:
+    current = importers()
+    stale = {
+        name: sorted(imports - current.get(name, set()))
+        for name, imports in ALLOWED.items()
+        if imports - current.get(name, set())
+    }
+    assert not stale, f"these no longer import studio/v1; remove them from ALLOWED: {stale}"

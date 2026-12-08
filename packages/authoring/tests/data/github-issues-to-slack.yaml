@@ -1,0 +1,74 @@
+apiVersion: tamtree.dev/v1
+kind: Flow
+metadata:
+  name: github-issues-to-slack
+  display_name: GitHub issues to Slack
+spec:
+  api_version: tamtree.dev/v1
+  flow_type: pipeline
+  nodes:
+  - id: trigger
+    type: tamtree.webhook_trigger
+    type_version: 1
+    params:
+      path: whk_gh
+    position:
+    - 0.0
+    - 0.0
+    settings:
+      retry_on_fail: false
+      max_retries: 3
+      on_error: stop
+      timeout_s: null
+    credentials: {}
+    note: null
+  - id: filter
+    type: tamtree.if
+    type_version: 1
+    params:
+      condition: '{{ $json[''action''] == ''opened'' }}'
+    position:
+    - 220.0
+    - 0.0
+    settings:
+      retry_on_fail: false
+      max_retries: 3
+      on_error: stop
+      timeout_s: null
+    credentials: {}
+    note: null
+  - id: notify
+    type: tamtree.slack_post_message
+    type_version: 1
+    params:
+      channel: '#alerts'
+      text: 'New issue: {{ $json[''issue''][''title''] }}'
+    position:
+    - 440.0
+    - 0.0
+    settings:
+      retry_on_fail: true
+      max_retries: 3
+      on_error: stop
+      timeout_s: null
+    credentials:
+      slack_api: notifications
+    note: null
+  connections:
+  - from_node: trigger
+    from_port: main
+    to_node: filter
+    to_port: main
+  - from_node: filter
+    from_port: 'true'
+    to_node: notify
+    to_port: main
+  nodes_in_order:
+  - trigger
+  - filter
+  - notify
+  pinned_data: {}
+  settings:
+    error_flow_id: null
+    test_data_sources: {}
+  variables: []

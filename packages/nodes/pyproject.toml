@@ -1,0 +1,65 @@
+[project]
+name = "tamtree-nodes"
+version = "0.1.0.dev0"
+description = "Tamtree connector framework and built-in nodes (first-party plugin)"
+requires-python = ">=3.12"
+license = "FSL-1.1-ALv2"
+dependencies = [
+    "defusedxml>=0.7",
+    "httpx>=0.28",
+    "tamtree-kernel",
+    "tamtree-exec",
+    "psycopg[binary]>=3.3",
+    "boto3>=1.35",
+    "pypdf>=6.21.4",
+    # DOM-scoped extraction and crawl link discovery. Imported
+    # lazily wherever it is used, exactly like pypdf — a text or PDF ingest
+    # never pays for it.
+    "beautifulsoup4>=4.12",
+    # sheet-records: a Google service account signs its own token request
+    # (RS256), which is all the Google Sheets source needs from an auth library.
+    "pyjwt[crypto]>=2.8",
+    # Word documents, the one format gap core closes
+    # itself. Imported lazily, like pypdf.
+    "python-docx>=1.1",
+]
+
+[project.entry-points."tamtree.nodes"]
+utility = "tamtree_nodes:UTILITY_NODES"
+
+[project.entry-points."tamtree.tools"]
+runtimes = "tamtree_nodes:TOOL_RUNTIMES"
+
+[project.entry-points."tamtree.curated_backends"]
+ffmpeg = "tamtree_nodes.ffmpeg:FfmpegBackend"
+
+[project.entry-points."tamtree.knowledge_sources"]
+knowledge = "tamtree_nodes.knowledge:KNOWLEDGE_SOURCES"
+
+[project.entry-points."tamtree.skill_sources"]
+git = "tamtree_nodes.skills:GitSkillSource"
+
+[project.entry-points."tamtree.function_providers"]
+core = "tamtree_nodes.functions:FUNCTION_PROVIDERS"
+
+[project.entry-points."tamtree.record_sources"]
+google_sheets = "tamtree_nodes.google_sheets:GoogleSheetsRecordSource"
+
+# The built-in parsers and chunkers, re-registered
+# as family members with no behaviour change.
+[project.entry-points."tamtree.document_parsers"]
+builtin = "tamtree_nodes.pipeline_builtins:DOCUMENT_PARSERS"
+
+[project.entry-points."tamtree.chunkers"]
+builtin = "tamtree_nodes.pipeline_builtins:CHUNKERS"
+
+[tool.uv.sources]
+tamtree-kernel = { workspace = true }
+tamtree-exec = { workspace = true }
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["tamtree_nodes"]

@@ -1,0 +1,44 @@
+# Serve webhooks from their own origin (recommended).
+#
+# A webhook reply is written by a flow author. The sandbox already isolates an
+# authored HTML reply so its script cannot reach the studio, but a separate
+# origin means it never runs on the studio's origin at all, whatever its
+# headers. To turn it on:
+#
+#   1. Point a DNS record for the hooks name (for example hooks.example.com) at
+#      this server.
+#   2. Copy this file to webhook-origin.caddy in this folder (the Caddyfile
+#      imports every *.caddy file here; this .example file is ignored).
+#   3. In deploy/docker/.env set
+#        WEBHOOK_DOMAIN=hooks.example.com
+#        TAMTREE_WEBHOOK_PUBLIC_URL=https://hooks.example.com
+#   4. docker compose ... up -d
+#
+# Senders that still post to https://<DOMAIN>/webhook/... keep working. Once
+# they have all moved, delete the `handle /webhook/*` block from the Caddyfile
+# so the studio origin serves no webhook replies at all.
+
+{$WEBHOOK_DOMAIN} {
+	handle /webhook/* {
+		reverse_proxy tamtree:8001
+	}
+	# Nothing else lives on this origin.
+	handle {
+		respond 404
+	}
+	encode zstd gzip
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options nosniff
+		-Server
+	}
+	log {
+		output stdout
+		# The resume and test-capture URLs carry a bearer capability in the
+		# path; keep them out of the log, as the main site does.
+		format filter {
+			wrap console
+			request>uri regexp "^/webhook/(resume|test)/[^/?]+" "/webhook/$1/[redacted]"
+		}
+	}
+}

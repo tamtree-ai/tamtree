@@ -1,0 +1,29 @@
+apiVersion: tamtree.dev/v1
+kind: Template
+metadata:
+  name: expense-splitter
+  version: 1.0.0
+  description: >-
+    Splits a shared expense evenly across a list of participants with a
+    Code step and stamps a settlement note per person. Deterministic, no
+    credentials. Needs a dedicated instance on hosted, because it contains
+    a Code step.
+  catalog:
+    title: Expense splitter
+    category: finance
+    integrations: []
+    primitives: [pipeline]
+    tags: [finance, expenses, quickstart]
+    summary: >-
+      Splits a shared expense evenly across a list of participants and
+      stamps a settlement note per person — the kind of small deterministic
+      calculation that does not need a model or a spreadsheet connection.
+    setup_minutes: 6
+spec:
+  requires:
+    plugins:
+      - name: tamtree-nodes
+        contracts:
+          plugin: "^0.1"
+  resources:
+    - flows/expense-splitter.yaml

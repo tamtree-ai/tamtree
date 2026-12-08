@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Tamtree</title>
+    <!-- The 16 px PNG and the SVG are the one-tier small drawing; 32 px and up are the full tree. -->
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="icon" href="/favicon-32.png" sizes="32x32" type="image/png" />
+    <link rel="icon" href="/favicon-16.png" sizes="16x16" type="image/png" />
+    <link rel="icon" href="/favicon.ico" sizes="any" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="manifest" href="/site.webmanifest" />
+    <meta name="theme-color" content="#ea580c" />
+    <!-- Theme before first paint: the stored choice, else the OS. Mirrors src/lib/theme.ts. -->
+    <script>
+      (function () {
+        var c = null;
+        try {
+          c = localStorage.getItem('tamtree-theme-choice');
+        } catch (e) {}
+        var t = c === 'light' || c === 'dark' ? c : 'dark';
+        if (c !== 'light' && c !== 'dark' && window.matchMedia &&
+            window.matchMedia('(prefers-color-scheme: light)').matches) t = 'light';
+        document.documentElement.setAttribute('data-theme', t);
+      })();
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

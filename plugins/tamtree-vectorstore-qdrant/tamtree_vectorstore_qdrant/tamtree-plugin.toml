@@ -1,0 +1,26 @@
+[plugin]
+name = "tamtree-vectorstore-qdrant"
+version = "0.1.0.dev0"
+# Two kinds, and both are required. `vector_store` is what this plugin *is*;
+# `plugin` is what the `tamtree.plugins` entry-point group needs declared, since
+# registration is conditional and therefore goes through a `register(registry)`
+# callable rather than a family entry point naming an instance. The registry
+# refuses an undeclared capability at boot, which is how this was found.
+kinds = ["vector_store", "plugin"]
+
+[capabilities]
+# `network` because the adapter talks to a Qdrant endpoint; `secrets` because a
+# connection's API key reaches it.
+#
+# **No `egress_allowlist`, deliberately.** An allowlist names hosts the plugin may
+# reach, and this endpoint is whatever the operator configured — there is no host
+# to name at authoring time. Writing a placeholder would be worse than omitting
+# it: it would look like a control while permitting nothing real. A reviewer will
+# ask about this, which is why it is answered here.
+permissions = ["network", "secrets"]
+
+[contracts]
+sdk = "^2.0"
+
+[entry_points]
+"tamtree.plugins" = "tamtree_vectorstore_qdrant:register"

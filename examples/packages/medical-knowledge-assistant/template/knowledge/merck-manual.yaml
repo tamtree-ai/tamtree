@@ -1,0 +1,32 @@
+apiVersion: tamtree.dev/v1
+kind: KnowledgeBase
+metadata:
+  name: merck-manual
+  display_name: Merck Manual
+spec:
+  # Config only — no documents ship in the package: the Merck Manual is
+  # a copyrighted 4,000+ page professional reference, so the portability rule
+  # ("the importer ingests their own documents") does double duty here — it
+  # also keeps that content out of this repo. After install, ingest a copy you
+  # have the rights to from the Knowledge page (or `scripts/ingest-manual.sh`
+  # if you're pointing it at this repo's own copy for local dev).
+  #
+  # `embed_profile` is left unset here because a template cannot know the
+  # target instance's profile names (`embedder` requirement slot above is
+  # documentation only — v1.0 freezes the package *format*; the
+  # install pipeline doesn't wire `requires.knowledge[].embedder` to anything
+  # yet, full slot-to-field binding is v1.1). An unset value resolves to
+  # the workspace's *default* embedding profile at ingest time — **but don't
+  # rely on that**: `_clear_default`/`resolve_profile` key on `is_default`
+  # with no modality filter, so a workspace can only have one default model
+  # total (chat and embedding fight over the same flag; see the README's
+  # "Known platform issue" note). Set `embed_profile` explicitly after
+  # install instead — `PATCH /api/knowledge-bases/{kb_id}` with
+  # `{"embed_profile": "<your embedding profile's name>"}` — which is exactly
+  # what this package's own verification pass did.
+  description: >-
+    The Merck Manual: disorders, tests, diagnoses and drugs. The clinical desk
+    grounds every answer in this KB rather than general model knowledge.
+  retriever_top_k: 3
+  chunk_target_tokens: 256
+  chunk_overlap_pct: 8

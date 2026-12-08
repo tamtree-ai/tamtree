@@ -1,0 +1,12 @@
+{
+  "expect_errors": [{"contains": "cover every node"}],
+  "definition": {
+    "flow_type": "pipeline",
+    "nodes": [
+      {"id": "a", "type": "test.set", "position": [0, 0]},
+      {"id": "b", "type": "test.set", "position": [220, 0]}
+    ],
+    "connections": [{"from_node": "a", "to_node": "b"}],
+    "nodes_in_order": ["a"]
+  }
+}

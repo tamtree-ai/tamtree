@@ -1,0 +1,72 @@
+{
+  "node_outputs": {
+    "audit": {
+      "main": [
+        {
+          "binary": null,
+          "json": {
+            "_response": {
+              "body": {
+                "order": "A-1042",
+                "shipped_with": "Royal Mail"
+              },
+              "headers": {
+                "content-type": "application/json",
+                "x-order-state": "shipped"
+              },
+              "status_code": 200
+            },
+            "carrier": "Royal Mail",
+            "logged": "responded 200",
+            "order_id": "A-1042",
+            "state": "shipped"
+          }
+        }
+      ]
+    },
+    "hook": {
+      "main": [
+        {
+          "binary": null,
+          "json": {}
+        }
+      ]
+    },
+    "lookup": {
+      "main": [
+        {
+          "binary": null,
+          "json": {
+            "carrier": "Royal Mail",
+            "order_id": "A-1042",
+            "state": "shipped"
+          }
+        }
+      ]
+    },
+    "reply": {
+      "main": [
+        {
+          "binary": null,
+          "json": {
+            "_response": {
+              "body": {
+                "order": "A-1042",
+                "shipped_with": "Royal Mail"
+              },
+              "headers": {
+                "content-type": "application/json",
+                "x-order-state": "shipped"
+              },
+              "status_code": 200
+            },
+            "carrier": "Royal Mail",
+            "order_id": "A-1042",
+            "state": "shipped"
+          }
+        }
+      ]
+    }
+  },
+  "status": "succeeded"
+}

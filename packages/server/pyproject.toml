@@ -1,0 +1,94 @@
+[project]
+name = "tamtree-server"
+version = "0.1.0.dev0"
+description = "Tamtree FastAPI app: REST, auth, webhook role, SSE, template import/export"
+requires-python = ">=3.12"
+license = "FSL-1.1-ALv2"
+dependencies = [
+    "alembic>=1.18.5",
+    "argon2-cffi>=23",
+    "asyncpg>=0.31.0",
+    "cryptography>=44",
+    "fastapi>=0.139.0",
+    "httpx",
+    # OS keyring for CLI-context API keys (MIT). Optional at runtime —
+    # tamtree_server.contexts lazy-imports it and falls back to a 0600 file.
+    "keyring>=25",
+    "opentelemetry-sdk>=1.30",
+    "opentelemetry-exporter-otlp-proto-http>=1.30",
+    "prometheus-client>=0.21",
+    "pydantic-settings>=2.14.2",
+    "pyjwt>=2.10",
+    # `.env` loading in the `tamtree` console script (cli.run). Already present
+    # transitively via pydantic-settings; declared because cli.py imports it.
+    "python-dotenv>=1.0",
+    # FastAPI multipart form parsing (asset uploads, /api/assets)
+    "python-multipart>=0.0.18",
+    "pyyaml>=6.0",
+    "redis>=5.2",
+    "sqlalchemy[asyncio]>=2.0.51",
+    "tamtree-engine",
+    "tamtree-kernel",
+    "tamtree-exec",
+    "uvicorn>=0.50.0",
+]
+
+[project.optional-dependencies]
+# External Qdrant vector store. `pip install tamtree-server[qdrant]` — the
+# adapter is its own distribution under plugins/, discovered by entry
+# point, so this extra pulls in the plugin rather than the vendor client.
+qdrant = ["tamtree-vectorstore-qdrant"]
+# External OpenSearch cluster, configured per workspace rather than per process.
+# `pip install tamtree-server[opensearch]` — again the plugin, not the
+# vendor client, so the entry point comes with it.
+opensearch = ["tamtree-vectorstore-opensearch"]
+# In-process embeddings. `pip install tamtree-server[fastembed]` —
+# the provider is its own distribution under plugins/, discovered by entry point,
+# so this extra pulls in the plugin rather than the model runtime directly.
+fastembed = ["tamtree-embeddings-fastembed"]
+# MinIO / S3-compatible object storage as a *connector* — `minio.*` nodes, a
+# knowledge source and a credential type. `pip install tamtree-server[minio]`
+# pulls the plugin, whose entry points are what register all three. Distinct
+# from the `s3` extra below: that one is boto3 for the platform's own object
+# store, this one is the user-facing integration.
+minio = ["tamtree-connector-minio"]
+# Social video upload — YouTube, Facebook, Instagram and TikTok nodes and their
+# credential types, with the user's own platform apps.
+# `pip install tamtree-server[social]` pulls the plugin, whose entry points
+# register them.
+social = ["tamtree-social-publish"]
+# S3-compatible object store. `pip install tamtree-server[s3]`;
+# s3store.py lazy-imports boto3, so `file://` deployments never need it. It is
+# already present in the production image via tamtree-nodes.
+s3 = ["boto3>=1.35"]
+
+[project.scripts]
+tamtree = "tamtree_server.cli:run"
+
+[project.entry-points."tamtree.plugins"]
+server-credentials = "tamtree_server.credentials:register"
+server-pgvector-memory = "tamtree_server.pgvector_memory:register"
+# Registers `local_volume` only when TAMTREE_KB_VOLUME_ROOTS names a
+# usable folder, which is how the source stays absent from the inventory on
+# every deployment that has not opted in.
+server-local-volume = "tamtree_server.local_volume:register"
+# The core `http` and `mcp` knowledge providers.
+server-knowledge-providers = "tamtree_server.knowledge_providers:register"
+
+[tool.uv.sources]
+tamtree-kernel = { workspace = true }
+tamtree-exec = { workspace = true }
+tamtree-engine = { workspace = true }
+tamtree-embeddings-fastembed = { workspace = true }
+tamtree-vectorstore-qdrant = { workspace = true }
+tamtree-vectorstore-opensearch = { workspace = true }
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["tamtree_server"]
+
+[tool.hatch.build.targets.wheel.force-include]
+"tamtree_server/tamtree-plugin.toml" = "tamtree_server/tamtree-plugin.toml"

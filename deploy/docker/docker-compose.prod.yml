@@ -1,0 +1,454 @@
+# Production overlay for the single-server shape.
+#
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
+#
+# What this overlay adds to the flagship 4-container stack:
+#
+#   * Caddy in front, terminating TLS with automatic Let's Encrypt.
+#   * No published app ports — Caddy is the only thing on 80/443. The app's
+#     8000/8001 stay on the compose network.
+#   * Restart policies, so a reboot brings the box back without a human.
+#   * Memory limits from measured numbers (https://docs.tamtree.io/self-hosting/size-and-cost/sizing/), not guesses.
+#   * Log rotation, so a busy month cannot fill the disk with json-file logs.
+#   * Secrets as files, so `docker inspect` stops printing the root key.
+#
+# Before the first `up`, create the secret files (they are gitignored):
+#   ./secrets/init.sh          # generates root_key + jwt_secret, writes the DB URLs
+# See secrets/README.md.
+#
+# Required in .env (see .env.example):
+#   DOMAIN=tamtree.example.com
+#   TAMTREE_PUBLIC_URL=https://tamtree.example.com
+# (ACME contact email is set in the Caddyfile, not here — see the note there.)
+#
+# For a local check with no public DNS: DOMAIN=localhost, then browse
+# https://localhost (Caddy issues from its own CA; your client will not trust it
+# unless you install that CA, so `curl -k` is expected).
+
+# Every service that talks to Postgres or handles credentials gets the same
+# by-reference block: a *_FILE variable naming a mounted file, and the direct
+# variable blanked so the base file's inline value cannot ride along.
+x-secret-env: &secret-env
+  TAMTREE_ROOT_KEY: ""
+  TAMTREE_ROOT_KEY_FILE: /run/secrets/root_key
+  TAMTREE_JWT_SECRET: ""
+  TAMTREE_JWT_SECRET_FILE: /run/secrets/jwt_secret
+  # All three runtime URLs embed a role password, and the owner URL
+  # embeds the migration role's.
+  TAMTREE_DATABASE_URL: ""
+  TAMTREE_DATABASE_URL_FILE: /run/secrets/database_url
+  TAMTREE_DATABASE_URL_RUNTIME: ""
+  TAMTREE_DATABASE_URL_RUNTIME_FILE: /run/secrets/database_url_runtime
+  TAMTREE_ENGINE_DATABASE_URL: ""
+  TAMTREE_ENGINE_DATABASE_URL_FILE: /run/secrets/engine_database_url
+  TAMTREE_THREADS_DATABASE_URL: ""
+  TAMTREE_THREADS_DATABASE_URL_FILE: /run/secrets/threads_database_url
+
+x-app-secrets: &app-secrets
+  - root_key
+  - jwt_secret
+  - database_url
+  - database_url_runtime
+  - engine_database_url
+  - threads_database_url
+
+services:
+  caddy:
+    image: caddy:2.11.4-alpine
+    restart: unless-stopped
+    depends_on:
+      tamtree:
+        condition: service_healthy
+    environment:
+      DOMAIN: ${DOMAIN:?set DOMAIN in deploy/docker/.env — the public hostname Caddy serves}
+      # The hooks hostname, used only by caddy-sites/webhook-origin.caddy.
+      WEBHOOK_DOMAIN: ${WEBHOOK_DOMAIN:-}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp" # HTTP/3
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./caddy-sites:/etc/caddy/sites:ro
+      # Certificates and OCSP staples live here. Losing this volume means
+      # re-issuing on next boot, which Let's Encrypt rate-limits — keep it.
+      - caddy-data:/data
+      - caddy-config:/config
+    healthcheck:
+      test: ["CMD", "caddy", "validate", "--config", "/etc/caddy/Caddyfile"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    mem_limit: 256m
+    mem_reservation: 64m
+    logging: &json-logging
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+
+  # The app no longer publishes host ports: `ports: !override []` replaces the
+  # base file's list rather than merging with it (compose merges sequences by
+  # default, so without the override the base 8000/8001 would still be exposed
+  # to the world alongside Caddy).
+  tamtree:
+    restart: unless-stopped
+    ports: !override []
+    environment:
+      <<: *secret-env
+      TAMTREE_ENV: prod
+      TAMTREE_PUBLIC_URL: ${TAMTREE_PUBLIC_URL:?set TAMTREE_PUBLIC_URL — https://<your domain>}
+      # Believe Caddy's X-Forwarded-For, so per-address limits (login, the
+      # resume route) see the caller and not Caddy. `*` is safe only because
+      # this overlay publishes no app ports: Caddy is the one way in, and it
+      # replaces whatever X-Forwarded-For a client sent.
+      TAMTREE_FORWARDED_ALLOW_IPS: "*"
+      # prometheus_client registries are PER PROCESS, and `tamtree all`
+      # supervises the api and the workers as separate processes. The api's
+      # /metrics therefore carries only what the api itself recorded — run,
+      # step and token counters are incremented in the worker and are invisible
+      # on it.
+      #
+      # ⚠️ **Leave this at 0 in this shape.** An earlier change defaulted it to 9100 to expose
+      # the worker registry. That does not work here and is actively
+      # destructive: `tamtree all` runs four processes in ONE network namespace,
+      # so the api binds the port first and every worker then dies with
+      # `OSError: [Errno 98] Address already in use` and crash-loops forever.
+      # The container still reports healthy, because the healthcheck probes the
+      # api — so the stack looks fine while executing nothing at all.
+      #
+      # That is also the answer to what recorded as unresolved: run, step
+      # and token counters were missing from *both* endpoints because the
+      # workers were never alive long enough to increment them.
+      #
+      # Per-worker metrics need one role per container — use the `scale`
+      # overlay, where each role has its own namespace and 9100 is free.
+      TAMTREE_METRICS_PORT: ${TAMTREE_METRICS_PORT:-0}
+    secrets: *app-secrets
+    # Measured: 1107 MiB idle, 1697 MiB p95 under load at 200 concurrent users
+    # (https://docs.tamtree.io/self-hosting/size-and-cost/sizing/). 2.5 GiB is that p95 with the stated 1.5x headroom.
+    # On a 4 GB "hobby" box, lower this and postgres, but not temporal — see
+    # .env.example for the tested values.
+    mem_limit: ${TAMTREE_MEM_LIMIT:-2560m}
+    mem_reservation: 1g
+    logging: *json-logging
+
+  # The code executor (base file). Its memory cap bounds every run at once:
+  # each run is also capped by its own RLIMIT_AS, but many at once share this.
+  code-exec:
+    restart: unless-stopped
+    mem_limit: ${TAMTREE_CODE_EXEC_MEM_LIMIT:-2g}
+    mem_reservation: 128m
+    logging: *json-logging
+
+  postgres:
+    restart: unless-stopped
+    # Production refuses the default owner
+    # password. Compose interpolates the whole file before starting anything,
+    # so an unset POSTGRES_PASSWORD stops `up` here, before any service runs.
+    # Upgrading an install that never set one: its volume was initialised with
+    # `tamtree`, so set POSTGRES_PASSWORD=tamtree in .env to boot, then rotate it
+    # (ALTER ROLE tamtree PASSWORD ...; update .env; up -d).
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in deploy/docker/.env (an existing install was initialised with tamtree; set that, then rotate)}
+    # Measured 144 MiB idle; the rest is page cache, which is what makes a
+    # database fast. Give it room rather than trimming to the idle figure.
+    mem_limit: ${POSTGRES_MEM_LIMIT:-1g}
+    mem_reservation: 256m
+    logging: *json-logging
+
+  redis:
+    restart: unless-stopped
+    # Measured 9 MiB idle. Redis is transport here, never system-of-record,
+    # so it holds bounded streams and stays small.
+    mem_limit: 256m
+    mem_reservation: 32m
+    logging: *json-logging
+
+  temporal:
+    restart: unless-stopped
+    environment:
+      # The server serves Prometheus metrics only when told where to bind. The
+      # monitoring profile scrapes temporal:8000, and without this that target
+      # is permanently red — which is worse than absent, because a red target
+      # people learn to ignore is a red target that hides a real outage.
+      PROMETHEUS_ENDPOINT: 0.0.0.0:8000
+      # Without a Go memory limit the heap grows to twice its live size and the
+      # kernel swaps the slack once the cgroup cap is hit. ~78% of the default 1g;
+      # lower it with TEMPORAL_MEM_LIMIT.
+      GOMEMLIMIT: ${TEMPORAL_GOMEMLIMIT:-800MiB}
+    # Measured 103 MiB idle on a fresh install, but ~600 MiB after 25 days on a
+    # live one (sizing.md, "Measured: a long-running install"). Keep 1g even on
+    # a 4 GB box.
+    mem_limit: ${TEMPORAL_MEM_LIMIT:-1g}
+    mem_reservation: 128m
+    logging: *json-logging
+
+  # The one-shots inherit rotation but must never be restarted: they run to
+  # completion and exit, and `unless-stopped` would loop them forever. Both DB
+  # jobs need the same secrets — `migrate` connects as the owner, and
+  # `provision-roles` reads each runtime URL to mint that role's login.
+  migrate:
+    environment:
+      <<: *secret-env
+      TAMTREE_ENV: prod
+    secrets: *app-secrets
+    logging: *json-logging
+
+  provision-roles:
+    environment:
+      <<: *secret-env
+      TAMTREE_ENV: prod
+    secrets: *app-secrets
+    logging: *json-logging
+
+  temporal-schema:
+    logging: *json-logging
+
+  temporal-namespaces:
+    logging: *json-logging
+
+  # ---- profile: backup — nightly pg_dump + restic -------------------
+  #
+  #   docker compose --profile backup up -d          # scheduled
+  #   docker compose --profile backup run --rm backup backup.sh    # now
+  #   docker compose --profile backup run --rm backup restore.sh --yes
+  #
+  # Set RESTIC_REPOSITORY to somewhere that is NOT this machine. A backup on the
+  # same disk as the database survives `rm -rf` and nothing else.
+  backup:
+    profiles: ["backup"]
+    build:
+      context: ./backup
+    image: ${TAMTREE_BACKUP_IMAGE:-tamtree-backup:local}
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      # The OWNER connection. A runtime role cannot see the `threads` schema,
+      # and its dump would silently omit every conversation — backup.sh refuses
+      # to run as one rather than producing that dump.
+      TAMTREE_DATABASE_URL: ""
+      TAMTREE_DATABASE_URL_FILE: /run/secrets/database_url
+      RESTIC_REPOSITORY: ${RESTIC_REPOSITORY:?set RESTIC_REPOSITORY — an OFF-BOX restic target}
+      RESTIC_PASSWORD_FILE: /run/secrets/restic_password
+      # Credentials for an S3-compatible restic target, if that is what you use.
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
+      BACKUP_CRON: ${BACKUP_CRON:-0 3 * * *}
+      BACKUP_KEEP_DAILY: ${BACKUP_KEEP_DAILY:-7}
+      BACKUP_KEEP_WEEKLY: ${BACKUP_KEEP_WEEKLY:-4}
+      BACKUP_KEEP_MONTHLY: ${BACKUP_KEEP_MONTHLY:-6}
+    secrets:
+      - database_url
+      - restic_password
+    volumes:
+      # The object store, read-only: a backup process has no business writing to
+      # the data it is copying.
+      - objects:/data/objects:ro
+      - backup-staging:/var/backups
+    logging: *json-logging
+
+  # Restore is a separate service purely so the object store can be mounted
+  # READ-WRITE here and read-only above. Same image, same secrets; the only
+  # difference is the direction data flows. Never scheduled — it exists to be
+  # invoked deliberately:
+  #
+  #   docker compose --profile backup run --rm restore restore.sh --yes
+  #
+  # Stop the app containers first: this rewrites the database underneath them.
+  restore:
+    profiles: ["backup"]
+    build:
+      context: ./backup
+    image: ${TAMTREE_BACKUP_IMAGE:-tamtree-backup:local}
+    restart: "no"
+    # Root, deliberately, and ONLY here. Restoring the object store means
+    # writing files that must end up owned by the app's uid (999) from a
+    # container whose own user is postgres (70) — no amount of mode juggling
+    # makes that work as a non-root user. The scheduled `backup` service above
+    # stays non-root with a read-only mount; this one is invoked by hand, does
+    # one thing, and exits.
+    user: "0:0"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      TAMTREE_DATABASE_URL: ""
+      TAMTREE_DATABASE_URL_FILE: /run/secrets/database_url
+      RESTIC_REPOSITORY: ${RESTIC_REPOSITORY:?set RESTIC_REPOSITORY — an OFF-BOX restic target}
+      RESTIC_PASSWORD_FILE: /run/secrets/restic_password
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
+    secrets:
+      - database_url
+      - restic_password
+    volumes:
+      - objects:/data/objects
+      - backup-staging:/var/backups
+    logging: *json-logging
+
+  # ---- profile: monitoring — Prometheus + Grafana -------------
+  #
+  #   docker compose --profile monitoring up -d
+  #   → Grafana on http://localhost:3000 (admin / secrets/grafana_password.txt)
+  #
+  # LICENSING, stated plainly because it is a choice you inherit: Grafana is
+  # AGPL-3.0, as is Loki in the optional `logs` profile below. They run as
+  # separate processes from upstream images — Tamtree neither links nor
+  # redistributes them, so nothing here affects Tamtree's own licence. If your
+  # organisation bans AGPL software outright, skip these two services and keep
+  # Prometheus: the dashboards in deploy/monitoring/dashboards/ are ordinary
+  # Grafana JSON and import into an existing Grafana unchanged.
+  #
+  # No external writes. No remote_write, telemetry and update checks off,
+  # anonymous access off.
+  #
+  # SCOPE: metrics and alerting only. Tracing lives in
+  # deploy/observability/docker-compose.jaeger.yml — a separate file, separate
+  # ports, no overlap. See deploy/monitoring/README.md.
+  prometheus:
+    image: prom/prometheus:v3.7.3
+    profiles: ["monitoring"]
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      # 15 days holds a fortnight of "is this worse than last week", which is
+      # the question a single-server operator actually asks.
+      - --storage.tsdb.retention.time=15d
+      - --web.enable-lifecycle
+    volumes:
+      - ../monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ../monitoring/alerts:/etc/prometheus/alerts:ro
+      - prometheus-data:/prometheus
+    ports:
+      # Bound to loopback: useful for curl and port-forwarding, not exposed to
+      # the internet. Grafana reaches it over the compose network regardless.
+      - "127.0.0.1:9090:9090"
+    mem_limit: ${PROMETHEUS_MEM_LIMIT:-512m}
+    logging: *json-logging
+
+  grafana:
+    image: grafana/grafana:13.1.0
+    profiles: ["monitoring"]
+    restart: unless-stopped
+    depends_on:
+      prometheus:
+        condition: service_started
+    environment:
+      GF_PATHS_CONFIG: /etc/grafana/grafana.ini
+      # By file, not by value — same posture as every other credential here.
+      GF_SECURITY_ADMIN_PASSWORD__FILE: /run/secrets/grafana_password
+      GF_SERVER_ROOT_URL: ${GRAFANA_ROOT_URL:-http://localhost:3000}
+    secrets:
+      - grafana_password
+    volumes:
+      - ../monitoring/grafana/grafana.ini:/etc/grafana/grafana.ini:ro
+      - ../monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ../monitoring/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    ports:
+      - "127.0.0.1:3000:3000"
+    mem_limit: 256m
+    logging: *json-logging
+
+  postgres-exporter:
+    image: prometheuscommunity/postgres-exporter:v0.20.1
+    profiles: ["monitoring"]
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      # postgres_exporter takes the DSN in pieces, and only the password can
+      # come from a file. It does NOT understand a SQLAlchemy URL: the
+      # `+asyncpg` driver suffix in TAMTREE_DATABASE_URL is not valid libpq, so
+      # the URL cannot be reused here even though it names the same database.
+      DATA_SOURCE_URI: postgres:5432/tamtree?sslmode=disable
+      DATA_SOURCE_USER: tamtree
+      DATA_SOURCE_PASS_FILE: /run/secrets/postgres_password
+    secrets:
+      - postgres_password
+    volumes:
+      - ../monitoring/postgres-queries.yaml:/etc/postgres_exporter/queries.yaml:ro
+    mem_limit: 128m
+    logging: *json-logging
+
+  redis-exporter:
+    image: oliver006/redis_exporter:v1.88.0-alpine
+    profiles: ["monitoring"]
+    restart: unless-stopped
+    depends_on:
+      redis:
+        condition: service_healthy
+    command: ["--redis.addr", "redis://redis:6379"]
+    mem_limit: 64m
+    logging: *json-logging
+
+  # ---- profile: logs — Loki + Promtail (AGPL-3.0, opt-in separately) --------
+  # A second profile on purpose: logs are the half most single-VM operators do
+  # not need (the json-file driver plus `docker compose logs` covers a lot), and
+  # keeping it separate keeps the AGPL surface and the memory footprint down.
+  #
+  #   docker compose --profile monitoring --profile logs up -d
+  loki:
+    image: grafana/loki:3.6.13
+    profiles: ["logs"]
+    restart: unless-stopped
+    # No phone-home. The image's bundled config sends anonymous usage
+    # reports to Grafana Labs unless reporting is turned off.
+    command: ["-config.file=/etc/loki/local-config.yaml", "-reporting.enabled=false"]
+    volumes:
+      - loki-data:/loki
+    mem_limit: ${LOKI_MEM_LIMIT:-512m}
+    logging: *json-logging
+
+  promtail:
+    image: grafana/promtail:3.6.11
+    profiles: ["logs"]
+    restart: unless-stopped
+    depends_on:
+      loki:
+        condition: service_started
+    command: ["-config.file=/etc/promtail/config.yml"]
+    volumes:
+      - ../monitoring/promtail.yml:/etc/promtail/config.yml:ro
+      # The json-file logs capped and rotated, read-only.
+      - /var/lib/docker/containers:/var/lib/docker/containers:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    mem_limit: 128m
+    logging: *json-logging
+
+secrets:
+  root_key:
+    file: ./secrets/root_key.txt
+  jwt_secret:
+    file: ./secrets/jwt_secret.txt
+  database_url:
+    file: ./secrets/database_url.txt
+  database_url_runtime:
+    file: ./secrets/database_url_runtime.txt
+  engine_database_url:
+    file: ./secrets/engine_database_url.txt
+  threads_database_url:
+    file: ./secrets/threads_database_url.txt
+  # Encrypts the restic repository. Lose this and the backups are unreadable —
+  # keep a copy somewhere other than the machine being backed up.
+  restic_password:
+    file: ./secrets/restic_password.txt
+  grafana_password:
+    file: ./secrets/grafana_password.txt
+  # Just the password, for tools that take a DSN in pieces rather than a URL.
+  postgres_password:
+    file: ./secrets/postgres_password.txt
+
+volumes:
+  caddy-data:
+  caddy-config:
+  backup-staging:
+  prometheus-data:
+  grafana-data:
+  loki-data:

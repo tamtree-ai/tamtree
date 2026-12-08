@@ -1,0 +1,74 @@
+{{- if .Values.temporal.enabled -}}
+{{- /* Demo/kind-smoke Temporal (auto-setup, single container — same as the
+   Compose bundle). It creates its schema in the bundled Postgres. PRODUCTION:
+   set temporal.enabled=false and install the official Temporal Helm chart
+   (dedicated PG), then set config.temporal.address to its frontend service. */ -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "tamtree.fullname" . }}-temporal
+  labels:
+    {{- include "tamtree.labels" . | nindent 4 }}
+    app.kubernetes.io/component: temporal
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "tamtree.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: temporal
+  template:
+    metadata:
+      labels:
+        {{- include "tamtree.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: temporal
+    spec:
+      {{- if .Values.postgresql.enabled }}
+      initContainers:
+        - name: wait-postgres
+          image: busybox:1.36
+          command:
+            - sh
+            - -c
+            - |
+              until nc -z {{ include "tamtree.fullname" . }}-postgresql 5432; do sleep 2; done
+      {{- end }}
+      containers:
+        - name: temporal
+          image: {{ .Values.temporal.image }}
+          env:
+            - name: DB
+              value: postgres12
+            - name: DB_PORT
+              value: "5432"
+            - name: POSTGRES_USER
+              value: {{ .Values.postgresql.auth.username | quote }}
+            - name: POSTGRES_PWD
+              value: {{ .Values.postgresql.auth.password | quote }}
+            - name: POSTGRES_SEEDS
+              value: {{ include "tamtree.fullname" . }}-postgresql
+            - name: DBNAME
+              value: temporal
+            - name: VISIBILITY_DBNAME
+              value: temporal_visibility
+          ports:
+            - name: grpc
+              containerPort: 7233
+          resources:
+            {{- toYaml .Values.temporal.resources | nindent 12 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "tamtree.fullname" . }}-temporal
+  labels:
+    {{- include "tamtree.labels" . | nindent 4 }}
+    app.kubernetes.io/component: temporal
+spec:
+  selector:
+    {{- include "tamtree.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: temporal
+  ports:
+    - name: grpc
+      port: 7233
+      targetPort: grpc
+{{- end -}}

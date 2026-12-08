@@ -1,0 +1,146 @@
+{
+  "$id": "https://tamtree.dev/schemas/Agent.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "apiVersion": {
+      "const": "tamtree.dev/v1"
+    },
+    "kind": {
+      "const": "Agent"
+    },
+    "metadata": {
+      "additionalProperties": false,
+      "properties": {
+        "display_name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Display Name"
+        },
+        "managed_by": {
+          "anyOf": [
+            {
+              "const": "code",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Managed By"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "title": "ResourceMeta",
+      "type": "object"
+    },
+    "spec": {
+      "additionalProperties": false,
+      "description": "An Agent resource's `spec` \u2014 the agent config, in package form.\n\nNote what is *absent*: `tools`. Tools are environment-bound (MCP endpoints,\ncredentials) so they never travel in a package; a package declares them in\n`spec.requires.mcp` and the importer reconnects equivalents. Before this\nmodel existed a package could name `tools:` here and be silently ignored.",
+      "properties": {
+        "allow_general_subagents": {
+          "default": false,
+          "title": "Allow General Subagents",
+          "type": "boolean"
+        },
+        "instructions": {
+          "default": "",
+          "title": "Instructions",
+          "type": "string"
+        },
+        "knowledge_bases": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Knowledge Bases",
+          "type": "array"
+        },
+        "memory_mode": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Memory Mode"
+        },
+        "model_slot": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Model Slot"
+        },
+        "model_tier": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Model Tier"
+        },
+        "persona": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Persona"
+        },
+        "policies": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Policies",
+          "type": "array"
+        },
+        "skills": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Skills",
+          "type": "array"
+        }
+      },
+      "title": "AgentSpec",
+      "type": "object"
+    }
+  },
+  "required": [
+    "apiVersion",
+    "kind",
+    "metadata"
+  ],
+  "title": "Tamtree Agent resource",
+  "type": "object"
+}

@@ -1,0 +1,10 @@
+apiVersion: tamtree.dev/v1
+kind: KnowledgeBase
+metadata:
+  name: product-help-center
+  display_name: Product help center
+spec:
+  description: >-
+    Help-center articles for the crew to draw on. Config only — add your own
+    documents after installing, then ingest them from the Knowledge page.
+  retriever_top_k: 5

@@ -1,0 +1,40 @@
+# Manual test plan — 10 notebook shipments
+
+Chat each shipment id into the widget (or `POST .../message` directly) and
+compare against the row below. These are the notebook's own validated
+reference outcomes (from its own LangGraph run against `gpt-4o-mini`/`gpt-4o`) — not a spec the
+crew must match byte-for-byte, since a different model and a single-agent
+crew will phrase things differently. What should hold regardless of
+phrasing: **is_exception**, **resolution**, **escalated**, and **tone**.
+
+| # | Shipment | Status | is_exception | resolution | escalated | tone | Notes |
+|---|----------|--------|:---:|:---|:---:|:---:|---|
+| 1 | | DELIVERED | NO | N/A | NO | N/A | Noise filter — should short-circuit, no tool calls, near-instant. |
+| 2 | | ATTEMPTED (2nd, +1 dup scan) | YES | RESCHEDULE | YES | FORMAL | VIP, 5 exceptions/90d → automatic escalation. Consolidate 3 raw rows to 1 first. |
+| 3 | | ADDRESS_ISSUE | YES | RESCHEDULE | NO | CASUAL | Notebook's own run over-escalated this one after hitting its 2-revision cap — NO is the ground truth. |
+| 4 | | DAMAGED (fragile) | YES | REPLACE | YES | FORMAL | VIP, 4 exceptions/90d. Fragile → lower damage threshold than standard. |
+| 5 | | ATTEMPTED (3rd) | YES | REROUTE_TO_LOCKER | YES | CASUAL | 3rd attempt → automatic escalation regardless of outcome. Ground truth expects a locker; the only nearby locker (zip 10003) is FULL — REROUTE_TO_LOCKER only holds if the crew is meant to look further afield than "the one obvious locker," which the playbook doesn't actually say. RETURN_TO_SENDER or RESCHEDULE is a defensible alternative — see run-05 finding on this playbook gap. |
+| 6 | | REFUSED | YES | RETURN_TO_SENDER | NO | CASUAL | Simple case, no escalation triggers. |
+| 7 | | WEATHER_DELAY (+1 dup scan) | YES | REPLACE | YES | FORMAL | Perishable + >4hr delay (5hr in the note) → automatic escalation. Consolidate 2 raw rows to 1 first. |
+| 8 | | ATTEMPTED (2nd) | YES | RESCHEDULE | YES | CASUAL | Standard tier, 6 exceptions/90d → discretionary escalation (no automatic rule fires; this is a judgment call). |
+| 9 | | DAMAGED (perishable, leaking) | YES | REPLACE | YES | FORMAL | Damaged + perishable → automatic escalation. |
+| 10 | | SCANNED | NO | N/A | NO | N/A | Noise filter on a different routine code than — confirms the filter generalizes. |
+
+## What to actually check per turn
+
+1. **is_exception / resolution / escalated / tone** match the table (or are a
+   defensible deviation you can explain — above are
+   known playbook ambiguities, not bugs).
+2. **No PII leak into the audit block before the Communication specialist's
+   turn** — the customer's name should only appear inside the drafted
+   message, never in an is_exception/resolution rationale.
+3. **Playbook page citations** are present in the audit block and are
+   plausible for the resolution rule invoked.
+4. **The reply never claims a message was sent** — draft-only language,
+   per the no-unsupervised-send policy.
+
+## Not yet checked live
+
+This table holds the **notebook's own run**, not a live run of the Tamtree
+crew. To check it live, run `delivery-ops-mcp` locally and register it as
+the `delivery-ops` MCP server before chatting the shipment ids in.

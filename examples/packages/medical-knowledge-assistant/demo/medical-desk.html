@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Clinical Desk — demo</title>
+    <style>
+      :root {
+        color-scheme: light;
+        --ink: #1a2230;
+        --muted: #5c6675;
+        --paper: #f5f6f8;
+        --card: #ffffff;
+        --line: #dbe0e8;
+        --accent: #2451a6;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        font-family: "IBM Plex Sans", "Segoe UI", sans-serif;
+        color: var(--ink);
+        background:
+          radial-gradient(ellipse 80% 50% at 10% -10%, #dbe8fb 0%, transparent 55%),
+          radial-gradient(ellipse 60% 40% at 100% 0%, #eef2ff 0%, transparent 45%),
+          var(--paper);
+      }
+      main {
+        max-width: 720px;
+        margin: 0 auto;
+        padding: 3.5rem 1.5rem 6rem;
+      }
+      h1 {
+        font-family: "Iowan Old Style", "Palatino Linotype", Georgia, serif;
+        font-weight: 600;
+        font-size: clamp(2rem, 4vw, 2.75rem);
+        letter-spacing: -0.02em;
+        margin: 0 0 0.5rem;
+      }
+      .lede {
+        color: var(--muted);
+        font-size: 1.05rem;
+        line-height: 1.5;
+        max-width: 38rem;
+        margin: 0 0 2rem;
+      }
+      .card {
+        background: var(--card);
+        border: 1px solid var(--line);
+        border-radius: 4px;
+        padding: 1.25rem 1.35rem;
+        margin-bottom: 1rem;
+      }
+      .card h2 {
+        margin: 0 0 0.65rem;
+        font-size: 0.78rem;
+        text-transform: uppercase;
+        letter-spacing: 0.08em;
+        color: var(--muted);
+        font-weight: 600;
+      }
+      ol { margin: 0; padding-left: 1.15rem; }
+      ol li { margin-bottom: 0.55rem; line-height: 1.45; }
+      .hint { color: var(--muted); font-size: 0.92rem; line-height: 1.45; }
+      a { color: var(--accent); }
+      .bubble-cue {
+        margin-top: 2rem;
+        font-size: 0.95rem;
+        color: var(--muted);
+      }
+      .bubble-cue strong { color: var(--ink); }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Clinical Desk</h1>
+      <p class="lede">
+        Demo storefront for the Tamtree clinical-desk-crew chatbot — a
+        RAG assistant grounded in the Merck Manual, ported from the "MLS Week
+        2 Medical Assistant" notebook. Open the chat bubble and ask a clinical
+        question.
+      </p>
+
+      <section class="card">
+        <h2>Try these (the notebook's own 4 demo questions)</h2>
+        <ol>
+          <li>What is the protocol for managing sepsis in a critical care unit?</li>
+          <li>What are the common symptoms for appendicitis, and can it be cured via medicine? If not, what surgical procedure should be followed to treat it?</li>
+          <li>What are the effective treatments for sudden patchy hair loss, and what could be the possible causes?</li>
+          <li>What treatments are recommended for a person who has sustained a traumatic brain injury?</li>
+        </ol>
+      </section>
+
+      <section class="card">
+        <h2>Or ask something out of scope</h2>
+        <p class="hint">
+          Anything not covered by the ingested manual (e.g. "what's the
+          weather today?") should get exactly: "Sorry, this is out of my
+          knowledge base." — the clinical-grounding policy is mandatory, so a
+          made-up answer is a bug, not a style choice.
+        </p>
+      </section>
+
+      <p class="bubble-cue">
+        Chat bubble is bottom-right → <strong>Clinical Desk</strong>
+      </p>
+    </main>
+
+    <!--
+      Replace WIDGET_ID if you recreate the widget.
+      Bundle is served from this demo host (./widget.js -> packages/widget dist).
+      api-base must still be the Tamtree API (session + chat). Prefer API
+      TAMTREE_WIDGET_BUNDLE in prod so src can be ${api}/widget.js instead.
+    -->
+    <script
+      src="./widget.js"
+      data-widget-id="019ff527-ecd6-7859-9775-ce3427369f86"
+      data-api-base="http://localhost:8000"
+      defer
+    ></script>
+  </body>
+</html>

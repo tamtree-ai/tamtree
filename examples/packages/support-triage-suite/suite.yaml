@@ -1,0 +1,13 @@
+# Informative index for the support-triage suite (read by journey.sh only).
+#
+# NOT a platform contract: the registry that will consume a suite manifest is a
+# later wave. This is a plain map of the package's parts so the journey
+# script and a human reader can find them — no server or SDK code reads it.
+name: support-triage-suite
+version: 1.0.0
+parts:
+  plugin: plugin/
+  mcp: mcp-tool/
+  workflow: workflow/
+  template: template/
+  fixture_api: fixture-api/

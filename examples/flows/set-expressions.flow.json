@@ -1,0 +1,33 @@
+{
+  "api_version": "tamtree.dev/v1",
+  "flow_type": "pipeline",
+  "nodes": [
+    {
+      "id": "start",
+      "type": "tamtree.manual_trigger",
+      "position": [0.0, 0.0]
+    },
+    {
+      "id": "seed",
+      "type": "tamtree.set",
+      "position": [200.0, 0.0],
+      "params": {"fields": {"name": "Ada", "score": "{{ 40 + 2 }}"}}
+    },
+    {
+      "id": "label",
+      "type": "tamtree.set",
+      "position": [400.0, 0.0],
+      "params": {
+        "fields": {
+          "label": "{{ $json['name'] }} scored {{ $json['score'] }}",
+          "via_node_ref": "{{ $node('seed').json['name'] }}"
+        }
+      }
+    }
+  ],
+  "connections": [
+    {"from_node": "start", "to_node": "seed"},
+    {"from_node": "seed", "to_node": "label"}
+  ],
+  "nodes_in_order": ["start", "seed", "label"]
+}

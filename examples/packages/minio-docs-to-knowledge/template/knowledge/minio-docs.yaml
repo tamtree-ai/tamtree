@@ -1,0 +1,16 @@
+apiVersion: tamtree.dev/v1
+kind: KnowledgeBase
+metadata:
+  name: minio-docs
+  display_name: MinIO documents
+spec:
+  # Config only — no documents travel with a package. The workflow fills
+  # it. The embedding model and vector store are the base's business, not the
+  # flow's: the index step names this base and nothing else, which is why
+  # changing either later does not touch the workflow.
+  description: >-
+    Documents this workflow read out of a MinIO bucket. Ships empty; run the
+    workflow to populate it.
+  retriever_top_k: 5
+  chunk_target_tokens: 800
+  chunk_overlap_pct: 15

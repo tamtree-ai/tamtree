@@ -1,0 +1,21 @@
+{{- /*
+P4.3: the same alert rules the Compose profile uses, as a PrometheusRule.
+Shipped once in deploy/monitoring/alerts/ and mirrored into files/ because Helm
+cannot read outside the chart directory; `make monitoring-sync-check` fails if
+the two drift.
+
+Same double gate as the ServiceMonitor: toggle AND CRD.
+*/ -}}
+{{- if and .Values.metrics.prometheusRule.enabled (.Capabilities.APIVersions.Has "monitoring.coreos.com/v1") }}
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ include "tamtree.fullname" . }}
+  labels:
+    {{- include "tamtree.labels" . | nindent 4 }}
+    {{- with .Values.metrics.prometheusRule.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+{{ .Files.Get "files/alerts/tamtree.rules.yml" | indent 2 }}
+{{- end }}

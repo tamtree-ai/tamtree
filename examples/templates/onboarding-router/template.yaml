@@ -1,0 +1,28 @@
+apiVersion: tamtree.dev/v1
+kind: Template
+metadata:
+  name: onboarding-router
+  version: 1.0.0
+  description: >-
+    Routes a new hire's onboarding checklist to the right department queue
+    — engineering, sales, or general — based on their declared team.
+    Deterministic, no model, no credentials.
+  catalog:
+    title: Onboarding router
+    category: hr
+    integrations: []
+    primitives: [pipeline]
+    tags: [hr, onboarding, quickstart]
+    summary: >-
+      Routes a new hire's onboarding checklist to the right department
+      queue based on their declared team, so the right people see the
+      right first-day tasks without anyone triaging it by hand.
+    setup_minutes: 3
+spec:
+  requires:
+    plugins:
+      - name: tamtree-nodes
+        contracts:
+          plugin: "^0.1"
+  resources:
+    - flows/onboarding-router.yaml

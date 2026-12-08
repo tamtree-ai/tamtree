@@ -1,0 +1,52 @@
+[project]
+name = "tamtree-connector-minio"
+version = "0.1.0"
+description = "MinIO / S3-compatible object storage for Tamtree: workflow nodes, a knowledge source, and a credential type."
+requires-python = ">=3.12"
+license = "Apache-2.0"
+dependencies = [
+    "tamtree-plugin-sdk",
+    "boto3>=1.35",
+    # Text extraction. Imported lazily inside `extract.py` — a plain-text object
+    # never pays for either. Vendored rather than reused from `tamtree_nodes`
+    # because a plugin reaches the platform through the SDK only.
+    "pypdf>=6.21.4",
+    "beautifulsoup4>=4.12",
+]
+
+[project.optional-dependencies]
+testing = ["tamtree-plugin-sdk[testing]"]
+
+[project.entry-points."tamtree.nodes"]
+minio = "tamtree_connector_minio:NODES"
+
+[project.entry-points."tamtree.knowledge_sources"]
+minio = "tamtree_connector_minio:MinioKnowledgeSource"
+
+[project.entry-points."tamtree.credential_types"]
+minio = "tamtree_connector_minio:MINIO_CREDENTIAL_TYPE"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["tamtree_connector_minio"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+
+[tool.ruff]
+line-length = 100
+
+[tool.mypy]
+strict = true
+python_version = "3.12"
+
+# boto3 and botocore ship no stubs and no py.typed marker. The surface used here
+# is four calls (`client`, `get_paginator`, `get_object`, `head_bucket`), all
+# behind `client.py`, which is why every one of them is typed `Any` at that
+# boundary rather than leaking untyped values into the nodes. The two imports
+# carry `# type: ignore[import-untyped]` inline instead of an override here, so
+# this plugin and the monorepo's aggregate mypy run agree — the same way
+# `packages/server/s3store.py` and `packages/nodes/connectors/launch.py` do it.

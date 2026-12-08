@@ -1,0 +1,35 @@
+apiVersion: tamtree.dev/v1
+kind: Flow
+metadata:
+  name: data-stamper
+  display_name: Data stamper
+spec:
+  api_version: tamtree.dev/v1
+  flow_type: pipeline
+  nodes:
+    - id: start
+      type: tamtree.manual_trigger
+      position: [60.0, 160.0]
+      params: {}
+    - id: seed
+      type: tamtree.set
+      position: [300.0, 160.0]
+      params:
+        fields:
+          name: Ada
+          score: "{{ 40 + 2 }}"
+    - id: label
+      type: tamtree.set
+      position: [540.0, 160.0]
+      params:
+        fields:
+          label: "{{ $json['name'] }} scored {{ $json['score'] }}"
+  connections:
+    - from_node: start
+      to_node: seed
+    - from_node: seed
+      to_node: label
+  nodes_in_order:
+    - start
+    - seed
+    - label

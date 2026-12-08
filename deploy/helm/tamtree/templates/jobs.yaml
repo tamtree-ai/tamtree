@@ -1,0 +1,170 @@
+{{- /* §18.2: migrations run as a Job, never at app boot.
+   Install: post-install, after the bundled (or external) infra is reachable;
+   the wait initContainers gate on actual readiness.
+   Upgrade (R11, architecture review F11): pre-upgrade, so the schema is at the
+   new revision before any new pod starts. A new worker exits at boot on a
+   schema it was not built for, so a post-upgrade job made every release with a
+   migration crash-loop the new workers until it finished. This relies on the
+   two-release rule (product CLAUDE.md): the migration works with the previous
+   release's pods, which keep running until the rollout replaces them. A
+   pre-upgrade hook reads the previous release's ConfigMap and Secret, so a
+   release must not change the database URL and carry a migration at once. */ -}}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "tamtree.fullname" . }}-migrate
+  labels:
+    {{- include "tamtree.labels" . | nindent 4 }}
+    app.kubernetes.io/component: migrate
+  annotations:
+    "helm.sh/hook": post-install,pre-upgrade
+    "helm.sh/hook-weight": "0"
+    "helm.sh/hook-delete-policy": before-hook-creation
+spec:
+  backoffLimit: 6
+  ttlSecondsAfterFinished: 300
+  template:
+    metadata:
+      labels:
+        {{- include "tamtree.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: migrate
+    spec:
+      restartPolicy: Never
+      serviceAccountName: {{ include "tamtree.serviceAccountName" . }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- include "tamtree.podSecurityContext" . | nindent 8 }}
+      {{- if .Values.postgresql.enabled }}
+      initContainers:
+        - name: wait-postgres
+          image: busybox:1.36
+          command:
+            - sh
+            - -c
+            - |
+              until nc -z {{ include "tamtree.fullname" . }}-postgresql 5432; do
+                echo "waiting for postgres..."; sleep 2;
+              done
+          securityContext:
+            {{- include "tamtree.containerSecurityContext" . | nindent 12 }}
+      {{- end }}
+      containers:
+        - name: migrate
+          image: {{ include "tamtree.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: ["db", "upgrade"]
+          securityContext:
+            {{- include "tamtree.containerSecurityContext" . | nindent 12 }}
+          envFrom:
+            {{- include "tamtree.envFrom" . | nindent 12 }}
+          volumeMounts:
+            {{- include "tamtree.writableVolumeMounts" . | nindent 12 }}
+      volumes:
+        {{- include "tamtree.writableVolumes" . | nindent 8 }}
+---
+# After migrations create the non-owner roles (NOLOGIN), give
+# them a LOGIN + password so the api/worker can connect as them. Runs as the
+# owner (TAMTREE_DATABASE_URL) at hook-weight 1 — strictly after migrate.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "tamtree.fullname" . }}-provision-roles
+  labels:
+    {{- include "tamtree.labels" . | nindent 4 }}
+    app.kubernetes.io/component: provision-roles
+  annotations:
+    # R11: right after migrate, before the new pods, for the same reason.
+    "helm.sh/hook": post-install,pre-upgrade
+    "helm.sh/hook-weight": "1"
+    "helm.sh/hook-delete-policy": before-hook-creation
+spec:
+  backoffLimit: 6
+  ttlSecondsAfterFinished: 300
+  template:
+    metadata:
+      labels:
+        {{- include "tamtree.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: provision-roles
+    spec:
+      restartPolicy: Never
+      serviceAccountName: {{ include "tamtree.serviceAccountName" . }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- include "tamtree.podSecurityContext" . | nindent 8 }}
+      containers:
+        - name: provision-roles
+          image: {{ include "tamtree.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: ["db", "provision-roles"]
+          securityContext:
+            {{- include "tamtree.containerSecurityContext" . | nindent 12 }}
+          envFrom:
+            {{- include "tamtree.envFrom" . | nindent 12 }}
+          volumeMounts:
+            {{- include "tamtree.writableVolumeMounts" . | nindent 12 }}
+      volumes:
+        {{- include "tamtree.writableVolumes" . | nindent 8 }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "tamtree.fullname" . }}-temporal-namespaces
+  labels:
+    {{- include "tamtree.labels" . | nindent 4 }}
+    app.kubernetes.io/component: temporal-namespaces
+  annotations:
+    "helm.sh/hook": post-install,post-upgrade
+    "helm.sh/hook-weight": "0"
+    "helm.sh/hook-delete-policy": before-hook-creation
+spec:
+  backoffLimit: 6
+  ttlSecondsAfterFinished: 300
+  template:
+    metadata:
+      labels:
+        {{- include "tamtree.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: temporal-namespaces
+    spec:
+      restartPolicy: Never
+      serviceAccountName: {{ include "tamtree.serviceAccountName" . }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- include "tamtree.thirdPartyPodSecurityContext" (dict "root" . "uid" .Values.temporal.adminToolsRunAsUser) | nindent 8 }}
+      containers:
+        - name: temporal-namespaces
+          image: {{ .Values.temporal.adminToolsImage }}
+          # NO `imagePullPolicy: .Values.image.pullPolicy` here. That value
+          # describes the *Tamtree* image; this is a third-party one that always
+          # comes from a registry. Local and kind workflows side-load the app
+          # image and set `image.pullPolicy=Never`, which made Kubernetes refuse
+          # to pull admin-tools (`ErrImageNeverPull`), so the namespaces were
+          # never created and every worker crash-looped on "Namespace
+          # tamtree-runs is not found" — a failure that reads as a Temporal
+          # problem and is really a pull-policy one. Same class as the uid bug
+          # P5.2 fixed two lines up: app settings applied to someone else's
+          # image. Default (IfNotPresent) is correct.
+          env:
+            - name: TEMPORAL_ADDRESS
+              value: {{ include "tamtree.temporalAddress" . | quote }}
+          command:
+            - sh
+            - -c
+            - |
+              for ns in {{ .Values.config.temporal.namespaceRuns }} {{ .Values.config.temporal.namespaceSystem }}; do
+                until temporal operator cluster health >/dev/null 2>&1; do
+                  echo "waiting for temporal..."; sleep 2;
+                done
+                temporal operator namespace describe "$ns" >/dev/null 2>&1 ||
+                  temporal operator namespace create --retention 72h "$ns";
+              done
+          securityContext:
+            {{- include "tamtree.containerSecurityContext" . | nindent 12 }}

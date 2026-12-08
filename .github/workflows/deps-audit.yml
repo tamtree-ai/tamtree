@@ -1,0 +1,29 @@
+name: deps-audit
+
+# The one scheduled workflow (ci.yml is manual only, to save Actions minutes).
+# A new advisory against something already locked arrives with no code change,
+# so only a clock can catch it: the 2026-09-27 audit cleaned the dependencies,
+# nothing re-checked them, and they drifted back within seven weeks (security
+# sweep 2026-11-17). About a minute a week. Accepted advisories, each with
+# a reason and an expiry, live in security/audit-ignore.toml.
+on:
+  schedule:
+    - cron: "17 6 * * 1" # Mondays 06:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  deps-audit:
+    name: dependency vulnerability gate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: corepack enable
+      - run: pnpm install --frozen-lockfile
+      - run: make deps-audit

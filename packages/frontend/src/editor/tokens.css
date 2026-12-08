@@ -1,0 +1,649 @@
+/* Canvas v4 tokens — motion and edge weights.
+   ------------------------------------------------------------------------
+   Imported by `src/index.css` (which owns every other token). Two families
+   live here because both are vocabulary the rest of the app doesn't have, and
+   both are consumed almost entirely by the editor:
+
+   - **Motion**: four durations and three easings, from the canvas v4 mock's
+     `:root`. They name the *job* (micro/short/moderate/slow), which is what
+     makes a canvas full of independently-animating parts feel like one system.
+     The app's own two-step scale (`--fast`/`--base` in index.css) covers
+     everything outside the canvas; `--motion-easing-standard` is kept in step
+     with Meridian's `--ease` so the two scales curve identically.
+   - **Edges**: React Flow connections used to draw in a *border* colour. Once
+     tiles gained borders of their own (PR 2), an edge in the same value stopped
+     reading as a connection at all. Edges get their own tokens and their own
+     weight scale.
+
+   Every value is defined for both themes. The mock was light-only by an
+   explicit scope cut; the product is not.
+
+   Colour note (superseded 2026-08-15): `--edge` used to clear WCAG
+   1.4.11's 3:1 against the canvas backdrop, verified with the relative-
+   luminance formula the same way `--ink-3` and the state hues were (light
+   `--edge` landed at 3.31:1, dark at 3.48:1 — `--edge-done` was 5.19:1/5.44:1
+   and clears the floor either way, so it is untouched below). The user chose
+   mock fidelity for the *idle* edge colour over that floor, deliberately,
+   after being shown the tradeoff — "Workflow Canvas 03"'s own `#c6ccd6` is
+   ≈1.5:1 against `--page`. Only `--edge` moved; `--edge-done` keeps its
+   audited value, since a traversed edge is not what W2.6 was judged against. */
+
+:root {
+  /* Motion — duration names the job, not the number, so a canvas full of
+     independently-animating parts moves as one system.
+       micro    hover, focus, edge state change
+       short    popup, tooltip, inspector swap
+       moderate splice, modal, tile enter
+       slow     run pulse, edge dash-flow (looping) */
+  --motion-duration-micro: 100ms;
+  --motion-duration-short: 200ms;
+  --motion-duration-moderate: 350ms;
+  --motion-duration-slow: 600ms;
+  /* Three durations lifted verbatim from "Workflow Canvas 03" that don't
+     fit the four-step vocabulary above — each is one specific looping mock
+     animation, not a reusable job, so each gets its own name rather than being
+     rounded onto `slow`. All three are zeroed under reduced motion below,
+     same as the four above. */
+  --motion-duration-ring: 1600ms;
+  --motion-duration-dot-pulse: 1100ms;
+  --motion-duration-edge-flow: 700ms;
+  /* The terminal `+`'s breathe/pulse-ring pair (mock's `wfbreathe`/
+     `wfpulsering`, both 2.4s on that element) and the mid-edge insert `+`'s
+     hot-state ring (same keyframe, the mock's own faster 1.8s there) — two
+     durations because the same `tamtree-pulse-ring` keyframe plays at two
+     different speeds depending on which element is breathing. */
+  --motion-duration-breathe: 2400ms;
+  --motion-duration-hot-ring: 1800ms;
+  /* Identical curve to index.css's `--ease`. Two easings that are *nearly* the
+     same read as a bug in whichever one you notice second. */
+  --motion-easing-standard: cubic-bezier(0.2, 0.6, 0.3, 1);
+  --motion-easing-enter: cubic-bezier(0, 0, 0.2, 1);
+  --motion-easing-exit: cubic-bezier(0.4, 0, 1, 1);
+
+  /* Edges — resting, traversed-by-a-run, and the hot/insert state. All five
+     are `tamtreecanvas.html`'s own `--edge*` block, mirrored value for value.
+
+     Both the weights and the resting colour moved back off "Workflow Canvas
+     03"'s numbers. The weights (2.5/2.75 → 2/2.25) because at a 60px tile a
+     2.5px connector is a twenty-fourth of the thing it connects and the canvas
+     read as heavy — the same complaint that took the tile borders down to a
+     hairline. The colour (`#c6ccd6` → a real slate) because the light grey was
+     chosen while the resting edge was treated as *background*; the prototype
+     treats it as drawing, and the slate is what lets an idle connection be
+     followed across the canvas at all. The slate is also the more accessible
+     of the two — ≈3.3:1 on `--canvas-bg` where `#c6ccd6` managed ≈1.6:1 — so
+     the contrast tradeoff recorded in `DataEdge.tsx`'s colour note is simply
+     gone rather than re-decided. */
+  --edge: #8a8a8a;
+  --edge-done: #616161;
+  --edge-w: 2px;
+  --edge-w-done: 2.25px;
+  --edge-w-hot: 3px;
+
+  /* The tile's *in* port border, the mock's own literal `#b6bdca`
+     (`PORT_COLORS.main` in `ports.ts`, which the *out* data port never reads
+     — it takes the category ink instead, unchanged since then). Split out
+     from `--ink-3` rather than reusing it: the mock's grey is a hair
+     lighter/cooler than `--ink-3` and this is a fixed drawing-accent
+     decision, not a text-contrast one, so it earns its own token instead of
+     bending an audited one to match a screenshot. */
+  --port-in: #bdbdbd;
+
+  /* The step inspector's width — about three tenths of the screen, floored and
+     capped at the widths its form reads at, plus the card's inset either side. Lives here, as a property, because
+     three consumers need the identical number and none can read another: the
+     panel's own `w-[var(--inspector-w)]`, the `inspectorDrawerIn` keyframe
+     below (which has to name the value it opens *to*), and `inspectorWidthPx`
+     in `editor/inspector-layout.ts`, which the canvas uses to slide itself over
+     by exactly the width it is about to lose. `inspector-layout.test.ts` holds
+     this declaration and those constants together.
+
+     This is the *undragged* width. Once the reader drags the panel's grip
+     the editor grid re-declares the property inline, so every consumer above
+     follows without any of them learning that a grip exists — and clearing it
+     (double-click the grip, or **Reset layout**) drops back to exactly this
+     clamp rather than to a pixel width written down somewhere as its equal. */
+  --inspector-w: clamp(384px, 30vw, 584px);
+
+  /* The canvas dot grid. Not `--grid`: that token is shared with the chart
+     gridlines on /trust and the insights bars, where near-invisible is the
+     correct answer. A canvas needs its ground to actually read as ground — it's
+     what tells you the surface is infinite and gives panning something to move
+     against — so it gets its own value, a step darker.
+     Retuned 2026-08-16: 32px/2.2px grid with a step-darker ink so the ground
+     still reads at a moderate spacing. Light value is a hair below W2.5's
+     `#cdd3dd`; dark unchanged. */
+  --canvas-dot: #c4c4c4;
+  /* The canvas ground itself, split out from `--page` (`#f8fafc`) —
+     the mock's own backdrop is a hair cooler/darker. Only the editor canvas
+     uses this; every other surface keeps `--page`. */
+  --canvas-bg: #f5f5f5;
+
+  /* Nine canvas-scoped category inks, replacing the muted
+     `--identity-*` ramp on tiles specifically. The ramp itself is untouched —
+     `lib/identity.ts` and `components/ui/model-chip.tsx` also consume it, and
+     this change must not reach them. Seven come straight from "Workflow
+     Canvas 03"'s own `cat` map; `--node-ai` maps the mock's image accent
+     (`#f97316`) onto the brand token instead of copying the hex, since
+     they're the same colour family and AI already owns the brand hue
+     deliberately. `--node-flow` is invented —
+     the mock has seven categories, Tamtree has nine (`CATEGORY_TILE`), and
+     this is a mid-tone picked to sit clear of Data's blue and Knowledge's
+     teal.
+
+     **Softened 2026-08-23** (owner's call, off a screenshot of the run map
+     against `tamtreerundetail.html`). The hues and the scheme are unchanged —
+     nine categories, one token each, Triggers still green and Data still blue.
+     What changed is saturation: every one is capped at **55%** (dark: 60%),
+     the register the design prototypes actually paint in. Their whole accent
+     family sits there — `--good #2f9e8b`, `--running #5b8ed6`,
+     `--warn #be7f2d` — and beside them the mock's hues read as a
+     different product. Nothing was relit: hue and lightness are untouched and
+     the cap alone did it, so contrast against white **rose** in every case that
+     moved (3.19–4.66 before, 3.44–4.94 after) and no tile lost legibility.
+
+     `--node-ai` is exempt because it is not a hue here, it is `var(--brand)` —
+     and the prototype paints its own `.mn-tile.ai` from brand for the same
+     reason. It stays the most saturated tile on the canvas, in both. */
+  --node-triggers: #298f5b;
+  --node-ai: var(--brand);
+  --node-logic: #8177d7;
+  --node-data: #608bd1;
+  --node-connectors: #977ad8;
+  --node-human: #cd5199;
+  --node-knowledge: #247d75;
+  --node-files: #ad7432;
+  --node-flow: #2a7c90;
+  /* The crew member's own ink. Not one of the nine category hues: a
+     member has no category — it is a projection of the lead's `params.members`,
+     not a node type — and it was borrowing `KIND_TILE.ai_sub`'s grey, which is
+     the colour this app uses for "we don't know what this is". A crew canvas
+     holds exactly two species, so the pair is the whole palette: the lead keeps
+     the brand orange (`--node-ai`), and its delegates take the violet across
+     the wheel from it, near enough to Logic's and Connectors' family to belong
+     to the same set and far enough from both to never be confused with them —
+     neither can appear on a crew canvas anyway. */
+  --node-member: #7857f0;
+
+  /* The capability strip's per-facet icon inks (`mock/agent-rail-footer`
+     option 1a, in the planning designs), lifted from the mock's own three
+     configured tiles (Model/Tools/Memory). The mock never shows Skills,
+     Knowledge, Persona or Guardrails configured — only their shared empty-
+     chip hover accent — so those four share `--facet-accent`, the mock's own
+     hover hue, rather than four invented hues it never designed. Consumed via
+     `tileWash()` (tiles.ts) exactly like `--node-*`, so the background derives
+     itself in dark mode instead of needing its own `-soft` pair. */
+  --facet-model: #7c3aed;
+  --facet-tools: #2563eb;
+  --facet-memory: #059669;
+  --facet-accent: #f97316;
+}
+
+/* Dark — the two blocks below must stay identical to each other (copy-paste
+   between them, never retype; same rule as every token block in index.css).
+   Durations and easings are theme-independent and so appear in neither. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    --edge: #6b6b6b;
+    --edge-done: #8a8a8a;
+    --canvas-dot: #383838;
+    --canvas-bg: #1b1b1b;
+    --port-in: #858585;
+    /* --node-ai is `var(--brand)` in both theme blocks above, so it already
+       resolves to the dark brand value — no redefinition needed here. The
+       other eight get a lighter/brighter step, the same shift `--identity-*`
+       makes, so a border or icon at this size stays legible on a dark tile
+       wash instead of just inheriting the light hue's now-lower contrast. */
+    --node-triggers: #2eb961;
+    --node-logic: #9991e3;
+    --node-data: #7ca8de;
+    --node-connectors: #b19ee7;
+    --node-human: #de7ab3;
+    --node-knowledge: #35ccb9;
+    --node-files: #cc9434;
+    --node-flow: #41bccf;
+    --node-member: #a996fb;
+    --facet-model: #a78bfa;
+    --facet-tools: #60a5fa;
+    --facet-memory: #34d399;
+    --facet-accent: #fb923c;
+  }
+}
+:root[data-theme='dark'] {
+  --edge: #6b6b6b;
+  --edge-done: #8a8a8a;
+  --canvas-dot: #383838;
+  --canvas-bg: #1b1b1b;
+  --port-in: #858585;
+  --node-triggers: #2eb961;
+  --node-logic: #9991e3;
+  --node-data: #7ca8de;
+  --node-connectors: #b19ee7;
+  --node-human: #de7ab3;
+  --node-knowledge: #35ccb9;
+  --node-files: #cc9434;
+  --node-flow: #41bccf;
+  --node-member: #a996fb;
+  --facet-model: #a78bfa;
+  --facet-tools: #60a5fa;
+  --facet-memory: #34d399;
+  --facet-accent: #fb923c;
+}
+
+/* Ports, on demand.
+
+   `tamtreecanvas.html` draws no ports: its connections leave one tile's edge
+   and arrive at another's, and the canvas is quiet for it — a resting flow is
+   n tiles and n-1 lines, not n tiles, 2n dots and n-1 lines. But the prototype
+   is a drawing and this is a graph you build, so the dot cannot simply be
+   deleted: dragging one is how a connection is made.
+
+   So it resolves exactly when it is useful — hovering the step you might
+   connect, hovering or focusing the port itself, and, mid-drag, on every
+   handle a dragged connection could actually land on. That last one is the
+   pair `.tamtree-port-connecting.connectionindicator`: React Flow narrows
+   `connectionindicator` to *valid ends* once a connection is in progress, but
+   at rest it also marks every handle you could start from, so on its own it
+   is on nearly always. `TamtreeNode.tsx` supplies the missing half from the
+   store's `connection.inProgress`.
+
+   Note this is opacity only, never `display` or `visibility`: React Flow
+   locates a drop target by measuring stored handle bounds against the pointer
+   (`connectionRadius`), not by hit-testing the DOM, so a hidden port would
+   still be droppable — but a zero-size or unrendered one would have no bounds
+   to store in the first place, and the connection would have nowhere to go. */
+.tamtree-port {
+  opacity: 0;
+  transition: opacity var(--motion-duration-micro) var(--motion-easing-standard);
+}
+.react-flow__node:hover .tamtree-port,
+.react-flow__node.selected .tamtree-port,
+.tamtree-port:hover,
+.tamtree-port:focus-visible,
+.tamtree-port.connectingfrom,
+.tamtree-port-connecting.connectionindicator {
+  opacity: 1;
+}
+
+/* The running tile's halo. A ring that expands and fades from the tile's own
+   border, rather than a spinner or a colour cycle: it reads at any zoom,
+   costs one composited property, and doesn't compete with the spinner badge in
+   the corner (which says *which* signal this is; the ring says "live").
+   Replaces the old `tamtree-run-pulse` (a two-stop box-shadow pulse) with
+   "Workflow Canvas 03"'s `wfring` — one continuous 0→12px expansion, ease-out,
+   1.6s. The class name stays `tamtree-tile-running`; only the keyframe body and
+   timing changed, so nothing that toggles the class needed to move.
+   The ring moves off brand onto `--running` with its border. There is no
+   `--running-rgb` to interpolate the way `--brand-rgb` allows, so the alpha
+   comes from `color-mix` instead — which is what the outcome rings in
+   `STATE_CLASS` already use, and the same reason: mixing against a saturated
+   source is what keeps a low-alpha ring visible on the near-white canvas. */
+@keyframes tamtree-tile-ring {
+  0% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--running) 40%, transparent);
+  }
+  100% {
+    box-shadow: 0 0 0 12px color-mix(in srgb, var(--running) 0%, transparent);
+  }
+}
+.tamtree-tile-running {
+  animation: tamtree-tile-ring var(--motion-duration-ring) var(--motion-easing-exit) infinite;
+}
+
+/* The running status dot (top-right corner badge). Mock's `wfpulse`: a soft
+   opacity/scale breathe that says "this one, right now" without competing with
+   the ring's own expansion — the ring reads at a glance, the dot rewards a
+   closer look. */
+@keyframes tamtree-dot-pulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.4;
+    transform: scale(0.7);
+  }
+}
+.tamtree-status-pulse {
+  animation: tamtree-dot-pulse var(--motion-duration-dot-pulse) ease-in-out infinite;
+}
+
+/* The running badge's spinner. Sits *inside* a badge that is itself
+   breathing (`tamtree-status-pulse`), so it turns at a steady linear rate and
+   leaves the easing to the badge — two eased animations on one 19px target
+   read as a wobble. */
+@keyframes tamtree-badge-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.tamtree-badge-spin {
+  animation: tamtree-badge-spin 0.7s linear infinite;
+}
+
+/* The edge feeding the step that is running right now. A marching dash rather
+   than a pulse or a glow: it has a *direction*, which is the whole point —
+   following the moving line is how you read where a run has got to.
+   Dash pattern and speed retuned to the mock's `wfdash` (8 6 at 0.7s,
+   was 7 8 at 600ms) — its own named duration, not `slow`, because nothing else
+   shares this exact cadence. */
+@keyframes tamtree-edge-flow {
+  to {
+    stroke-dashoffset: -24;
+  }
+}
+.tamtree-edge-flowing {
+  stroke-dasharray: 8 6;
+  animation: tamtree-edge-flow var(--motion-duration-edge-flow) linear infinite;
+}
+
+/* The insert "+" popping onto a hovered/hot edge midpoint. An entrance, not a
+   loop — it plays once when the affordance becomes hot, mirroring `wfpop`'s
+   overshoot so the button feels pressed into place rather than faded in. */
+@keyframes tamtree-insert-pop {
+  from {
+    transform: scale(0.3);
+    opacity: 0;
+  }
+  60% {
+    transform: scale(1.12);
+  }
+  to {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+.tamtree-insert-pop {
+  animation: tamtree-insert-pop var(--motion-duration-moderate) var(--motion-easing-enter);
+}
+
+/* The terminal `+`'s always-on breathe, and the ring both it and the
+   hot mid-edge insert `+` pulse with — the mock's `wfbreathe`/`wfpulsering`,
+   taken verbatim (the design spec had rejected always-on
+   breathing on chrome-diet grounds; the user has since asked for it back
+   explicitly, so that rejection is superseded). Two classes share the one
+   `tamtree-pulse-ring` keyframe at two different speeds — see the duration
+   tokens above. */
+@keyframes tamtree-breathe {
+  0%,
+  100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.09);
+  }
+}
+.tamtree-breathing {
+  animation: tamtree-breathe var(--motion-duration-breathe) ease-in-out infinite;
+}
+@keyframes tamtree-pulse-ring {
+  0% {
+    box-shadow: 0 0 0 0 rgba(var(--brand-rgb), 0.4);
+  }
+  70%,
+  100% {
+    box-shadow: 0 0 0 10px rgba(var(--brand-rgb), 0);
+  }
+}
+.tamtree-terminal-ring {
+  animation: tamtree-pulse-ring var(--motion-duration-breathe) ease-out infinite;
+}
+.tamtree-insert-hot-ring {
+  animation: tamtree-pulse-ring var(--motion-duration-hot-ring) ease-out infinite;
+}
+
+/* Step Workbench: the dry-run shield glows. A step that ran as a dry run
+   sent nothing, and its output is a placeholder; an author who misses that
+   reads the next step's failure as the next step's fault. The glow is on the
+   icon (a drop-shadow follows the shield's outline) rather than a box ring,
+   so it never competes with the tile's own run ring. */
+@keyframes tamtree-dry-run-glow {
+  0%,
+  100% {
+    filter: drop-shadow(0 0 1px rgba(var(--dry-run-rgb), 0.5));
+  }
+  50% {
+    filter: drop-shadow(0 0 5px rgba(var(--dry-run-rgb), 0.95));
+  }
+}
+.tamtree-dry-run-glow {
+  animation: tamtree-dry-run-glow var(--motion-duration-breathe) ease-in-out infinite;
+}
+
+/* The run-mode banner. While a run is going, the pill on the
+   canvas breathes in the run's colour — teal for a dry run, the sending red
+   when anything sends for real — so the mode is the first thing seen. It
+   stops, in place, when the run ends. */
+@keyframes tamtree-sending-glow {
+  0%,
+  100% {
+    filter: drop-shadow(0 0 1px rgba(var(--sending-rgb), 0.5));
+  }
+  50% {
+    filter: drop-shadow(0 0 5px rgba(var(--sending-rgb), 0.95));
+  }
+}
+.tamtree-sending-glow {
+  animation: tamtree-sending-glow var(--motion-duration-breathe) ease-in-out infinite;
+}
+@keyframes tamtree-banner-dry {
+  0%,
+  100% {
+    box-shadow: 0 0 0 1px rgba(var(--dry-run-rgb), 0.35), 0 0 8px rgba(var(--dry-run-rgb), 0.18);
+  }
+  50% {
+    box-shadow: 0 0 0 1px rgba(var(--dry-run-rgb), 0.6), 0 0 22px rgba(var(--dry-run-rgb), 0.45);
+  }
+}
+@keyframes tamtree-banner-sending {
+  0%,
+  100% {
+    box-shadow: 0 0 0 1px rgba(var(--sending-rgb), 0.35), 0 0 8px rgba(var(--sending-rgb), 0.18);
+  }
+  50% {
+    box-shadow: 0 0 0 1px rgba(var(--sending-rgb), 0.65), 0 0 22px rgba(var(--sending-rgb), 0.45);
+  }
+}
+.tamtree-banner-dry {
+  animation: tamtree-banner-dry var(--motion-duration-breathe) ease-in-out infinite;
+}
+.tamtree-banner-sending {
+  animation: tamtree-banner-sending var(--motion-duration-breathe) ease-in-out infinite;
+}
+
+/* A step spliced into an existing connection, and the connections it was wired
+   with. Both are *entrances*, not loops: they run once, on the frame the graph
+   changed, and exist so an edit that rearranges three things at once reads as
+   one movement instead of a jump cut.
+
+   The removed connection is not animated out. Fading it would mean keeping a
+   deleted edge in canvas state for 200ms, and canvas state is what
+   `graphToFlow` serialises — the stale connection would land in the emitted
+   draft and in the undo snapshot, which is precisely the single-⌘Z guarantee
+   the splice exists to keep. Not worth 200ms. */
+/* No `to`. The implicit final keyframe is the element's own computed value, so
+   a tile that is *also* selected (and so carries `scale(1.06)`) grows into that
+   rather than to 1 and then snapping. Writing the `to` out longhand is what
+   would break it. */
+@keyframes tamtree-tile-in {
+  from {
+    transform: scale(0.6);
+    opacity: 0;
+  }
+}
+/* Goes on the tile box, never on the node's outer element. React Flow measures
+   each handle's offset *within* the node, so a transform on anything the
+   handles sit inside is measured along with them: a tile caught mid-entrance
+   reports its handles ~11px inside itself and anchors its edges there for
+   good, arrowheads buried under the tile. (Found in the browser; nothing in
+   jsdom can see it — React Flow renders no edges there at all.) */
+.tamtree-tile-in {
+  animation: tamtree-tile-in var(--motion-duration-moderate) var(--motion-easing-enter);
+}
+
+/* Drawn on, from source to target, so the eye follows the direction the data
+   will. Needs `pathLength="1"` on the path (set by `DataEdge`) — that is what
+   lets one dash length mean "however long this particular edge is". */
+@keyframes tamtree-edge-reveal {
+  from {
+    stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+.tamtree-edge-entering {
+  stroke-dasharray: 1;
+  animation: tamtree-edge-reveal var(--motion-duration-moderate) var(--motion-easing-enter);
+}
+
+/* Reduced motion. index.css already clamps every duration globally, which
+   handles transitions; it does *not* stop a looping keyframe animation from
+   running (an `animation-duration` of 0.01ms with `infinite` still animates,
+   just imperceptibly fast — and it still burns a compositor frame budget).
+   Zeroing the tokens here means anything built on them is inert at the source,
+   and `animation: none` on each named canvas keyframe stops the loop outright.
+   Every looping animation added by the canvas work must be listed below — a
+   token at 0ms is not enough on its own. */
+/* The step panel arriving. Opening cannot be a transition — the element mounts
+   already at its width, and a transition has nothing to animate from — so the
+   arrival is this, and every later open/close is a `transition-[width]` on the
+   mounted element. Both run at `--motion-duration-moderate`, so the panel
+   sliding in and the canvas sliding over are one movement. */
+@keyframes inspectorDrawerIn {
+  from {
+    width: 0;
+  }
+  to {
+    width: var(--inspector-w);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --motion-duration-micro: 0ms;
+    --motion-duration-short: 0ms;
+    --motion-duration-moderate: 0ms;
+    --motion-duration-slow: 0ms;
+    --motion-duration-ring: 0ms;
+    --motion-duration-dot-pulse: 0ms;
+    --motion-duration-edge-flow: 0ms;
+    --motion-duration-breathe: 0ms;
+    --motion-duration-hot-ring: 0ms;
+  }
+  /* The ring becomes the static halo it would otherwise animate towards, so
+     "this step is running" is still visible — reduced motion means less
+     movement, not less information. */
+  .tamtree-tile-running {
+    animation: none;
+    box-shadow: 0 0 0 3px var(--running);
+  }
+  /* The shield keeps the glow at its peak, just still. */
+  .tamtree-dry-run-glow {
+    animation: none;
+    filter: drop-shadow(0 0 4px rgba(var(--dry-run-rgb), 0.9));
+  }
+  .tamtree-sending-glow {
+    animation: none;
+    filter: drop-shadow(0 0 4px rgba(var(--sending-rgb), 0.9));
+  }
+  .tamtree-banner-dry {
+    animation: none;
+    box-shadow: 0 0 0 1px rgba(var(--dry-run-rgb), 0.55), 0 0 16px rgba(var(--dry-run-rgb), 0.35);
+  }
+  .tamtree-banner-sending {
+    animation: none;
+    box-shadow: 0 0 0 1px rgba(var(--sending-rgb), 0.6), 0 0 16px rgba(var(--sending-rgb), 0.35);
+  }
+  /* The dot keeps its resting opacity and scale — still "running" by colour
+     and position, just not breathing. */
+  .tamtree-status-pulse {
+    animation: none;
+  }
+  /* The badge's spinner stops turning but keeps its one contrasting arc,
+     which is what tells it apart from the solid check and bang discs beside it.
+     The shape carries the state; the rotation only ever said "still going". */
+  .tamtree-badge-spin {
+    animation: none;
+  }
+  /* The dash goes too — but the edge keeps the brand colour and the hot
+     weight `DataEdge` already gave it, so "this is the live edge" survives
+     without anything moving. A solid line, not a frozen dash pattern. */
+  .tamtree-edge-flowing {
+    animation: none;
+    stroke-dasharray: none;
+  }
+  /* The entrances are pure decoration — the graph is already correct on the
+     frame they start. Nothing to preserve, so they simply don't run. */
+  .tamtree-tile-in {
+    animation: none;
+  }
+  .tamtree-edge-entering {
+    animation: none;
+    stroke-dasharray: none;
+  }
+  .tamtree-insert-pop {
+    animation: none;
+  }
+  /* The terminal `+` stops breathing and its ring stops expanding — it's
+     still there, dashed and visible, just still. */
+  .tamtree-breathing {
+    animation: none;
+  }
+  .tamtree-terminal-ring,
+  .tamtree-insert-hot-ring {
+    animation: none;
+  }
+}
+
+/* The capability strip's collapsed "add" chip (`ReadthroughStrip.tsx`) — bare
+   icon, neutral at rest, tinted with the mock's own hover accent
+   (`--facet-accent`) on hover/focus. A real rule rather than a Tailwind
+   arbitrary value: `color-mix()` against `--surface` needs to be computed
+   once and shared between `:hover` and `:focus-visible`, which a utility
+   class can't do without repeating the whole expression twice. */
+.readthrough-empty-chip:hover,
+.readthrough-empty-chip:focus-visible {
+  background: color-mix(in srgb, var(--facet-accent) 14%, var(--surface));
+  color: var(--facet-accent);
+}
+
+/* ── Canvas modes on the ground ──────────────────
+   The canvas wrapper in FlowEditorPage carries `data-canvas-mode`. Outside the
+   plain draft, the ground and its dot grid take the mode's wash and dot, so
+   the canvas itself says which canvas this is, not just the band above it.
+   Only the canvas reads `--canvas-bg` and `--canvas-dot`, so re-pointing them
+   here tints nothing else. Theme-independent: the -wash and -dot tokens carry
+   their own dark values (index.css, Canvas modes). */
+[data-canvas-mode='run-view'],
+[data-canvas-mode='version-view'] {
+  --canvas-bg: var(--mode-run-wash);
+  --canvas-dot: var(--mode-run-dot);
+}
+/* The two orange modes tint only the dot grid and keep the plain ground: a
+   warm wash under a warm band read as too loud (owner, 2026-11-25). */
+[data-canvas-mode='run-data'] {
+  --canvas-dot: var(--mode-data-dot);
+}
+[data-canvas-mode='case'] {
+  --canvas-dot: var(--mode-case-dot);
+}
+
+/* The read-only pill's nudge when an edit is refused: one short swell,
+   so the pill answers "why didn't that work?" where the eye already is. */
+@keyframes tamtree-read-only-nudge {
+  0% { transform: scale(1); }
+  35% { transform: scale(1.06); }
+  100% { transform: scale(1); }
+}
+.tamtree-read-only-nudge {
+  animation: tamtree-read-only-nudge 320ms var(--ease-standard, ease-out);
+}
+@media (prefers-reduced-motion: reduce) {
+  .tamtree-read-only-nudge {
+    animation: none;
+    outline: 2px solid var(--mode-run-on);
+    outline-offset: 2px;
+  }
+}

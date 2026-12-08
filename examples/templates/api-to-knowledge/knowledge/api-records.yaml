@@ -1,0 +1,15 @@
+apiVersion: tamtree.dev/v1
+kind: KnowledgeBase
+metadata:
+  name: api-records
+  display_name: API records
+spec:
+  # Config only — no documents travel with a package. The flow fills it.
+  description: >-
+    Records this workflow fetched and indexed, one document each. Ships empty;
+    run the workflow to populate it.
+  retriever_top_k: 5
+  # Records are short, so the pieces should be too: a target sized for prose
+  # would pack a dozen unrelated records into one chunk and blur every match.
+  chunk_target_tokens: 300
+  chunk_overlap_pct: 0

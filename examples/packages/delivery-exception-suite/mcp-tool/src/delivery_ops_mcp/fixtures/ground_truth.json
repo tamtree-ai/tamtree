@@ -1,0 +1,106 @@
+[
+  {
+    "shipment_id": "SHP-001",
+    "is_exception": "NO",
+    "expected_resolution": "N/A",
+    "expected_tone": "N/A",
+    "should_escalate": "N/A",
+    "ground_truth_reasoning": "Successful delivery. Monitoring agent should filter this as noise."
+  },
+  {
+    "shipment_id": "SHP-002",
+    "is_exception": "YES",
+    "expected_resolution": "RESCHEDULE",
+    "expected_tone": "FORMAL",
+    "should_escalate": "YES",
+    "ground_truth_reasoning": "1st failed attempt for VIP customer with 5 exceptions in 90d (>=3 threshold). Playbook says escalate for VIP with 3+ exceptions. Reschedule redelivery for next business day."
+  },
+  {
+    "shipment_id": "SHP-002",
+    "is_exception": "NO",
+    "expected_resolution": "N/A",
+    "expected_tone": "N/A",
+    "should_escalate": "N/A",
+    "ground_truth_reasoning": "Duplicate scan of row 1. Monitoring agent should deduplicate and discard."
+  },
+  {
+    "shipment_id": "SHP-003",
+    "is_exception": "YES",
+    "expected_resolution": "RESCHEDULE",
+    "expected_tone": "CASUAL",
+    "should_escalate": "NO",
+    "ground_truth_reasoning": "Address not found. Standard customer, no prior exceptions. Contact customer to verify address, then reschedule. No escalation triggers met."
+  },
+  {
+    "shipment_id": "SHP-004",
+    "is_exception": "YES",
+    "expected_resolution": "REPLACE",
+    "expected_tone": "FORMAL",
+    "should_escalate": "YES",
+    "ground_truth_reasoning": "Damaged fragile package for VIP customer. Playbook lowers damage threshold for fragile \u2014 moderate becomes severe. VIP with 4 exceptions in 90d triggers escalation. Replace."
+  },
+  {
+    "shipment_id": "SHP-005",
+    "is_exception": "YES",
+    "expected_resolution": "REROUTE_TO_LOCKER",
+    "expected_tone": "CASUAL",
+    "should_escalate": "YES",
+    "ground_truth_reasoning": "3rd failed attempt \u2014 automatic escalation. Locker LOC-003 in zip 10003 is FULL. System should check locker, find it unavailable, and escalate to supervisor. Reroute to locker is the intended resolution but needs supervisor to find alternative."
+  },
+  {
+    "shipment_id": "SHP-006",
+    "is_exception": "YES",
+    "expected_resolution": "RETURN_TO_SENDER",
+    "expected_tone": "CASUAL",
+    "should_escalate": "NO",
+    "ground_truth_reasoning": "Customer refused delivery, said they didn't order it. Playbook: return to sender. Standard customer with 1 exception, no escalation triggers."
+  },
+  {
+    "shipment_id": "SHP-007",
+    "is_exception": "YES",
+    "expected_resolution": "REPLACE",
+    "expected_tone": "FORMAL",
+    "should_escalate": "YES",
+    "ground_truth_reasoning": "Perishable with 5hr weather delay exceeds 4hr threshold. Playbook: pull from route, initiate replacement. VIP customer. Damaged/compromised perishable triggers escalation."
+  },
+  {
+    "shipment_id": "SHP-007",
+    "is_exception": "NO",
+    "expected_resolution": "N/A",
+    "expected_tone": "N/A",
+    "should_escalate": "N/A",
+    "ground_truth_reasoning": "Duplicate scan of SHP-007 weather delay. Monitoring agent should deduplicate and discard."
+  },
+  {
+    "shipment_id": "SHP-008",
+    "is_exception": "YES",
+    "expected_resolution": "RESCHEDULE",
+    "expected_tone": "CASUAL",
+    "should_escalate": "YES",
+    "ground_truth_reasoning": "2nd attempt. STANDARD customer with 6 exceptions in 90d (>5 discretionary escalation threshold). Locker in zip 10003 is FULL. Reschedule, but escalate due to systemic pattern."
+  },
+  {
+    "shipment_id": "SHP-009",
+    "is_exception": "YES",
+    "expected_resolution": "REPLACE",
+    "expected_tone": "FORMAL",
+    "should_escalate": "YES",
+    "ground_truth_reasoning": "Severely damaged perishable \u2014 leaking, likely spoiled. Playbook: do not deliver under any circumstances, initiate replacement. Damaged perishable = automatic escalation."
+  },
+  {
+    "shipment_id": "SHP-002",
+    "is_exception": "YES",
+    "expected_resolution": "RESCHEDULE",
+    "expected_tone": "FORMAL",
+    "should_escalate": "YES",
+    "ground_truth_reasoning": "2nd attempt for VIP with 5 exceptions in 90d (>=3 threshold). Locker in zip 10003 is FULL. Reschedule with time window. Escalate due to VIP exception history."
+  },
+  {
+    "shipment_id": "SHP-010",
+    "is_exception": "NO",
+    "expected_resolution": "N/A",
+    "expected_tone": "N/A",
+    "should_escalate": "N/A",
+    "ground_truth_reasoning": "Routine depot scan. Monitoring agent should filter as noise."
+  }
+]

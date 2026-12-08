@@ -1,0 +1,21 @@
+{
+  "expect": "valid",
+  "definition": {
+    "flow_type": "pipeline",
+    "nodes": [
+      {"id": "trigger", "type": "test.trigger", "position": [0, 0]},
+      {"id": "route", "type": "test.if", "params": {"condition": "{{ $json['ok'] }}"}, "position": [220, 0]},
+      {"id": "yes", "type": "test.set", "position": [440, -80]},
+      {"id": "no", "type": "test.set", "position": [440, 80]},
+      {"id": "join", "type": "test.set", "position": [660, 0]}
+    ],
+    "connections": [
+      {"from_node": "trigger", "to_node": "route"},
+      {"from_node": "route", "from_port": "true", "to_node": "yes"},
+      {"from_node": "route", "from_port": "false", "to_node": "no"},
+      {"from_node": "yes", "to_node": "join"},
+      {"from_node": "no", "to_node": "join"}
+    ],
+    "nodes_in_order": ["trigger", "route", "yes", "no", "join"]
+  }
+}

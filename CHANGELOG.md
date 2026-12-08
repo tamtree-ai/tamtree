@@ -1,0 +1,182 @@
+# Changelog
+
+All notable changes to Tamtree are recorded here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+New entries go under **[Unreleased]**. When a release is cut, those entries
+move into a dated `## [x.y.z]` section; the release automation publishes that
+section as the GitHub Release notes (see `RELEASING.md`).
+
+## [Unreleased]
+
+## [0.1.0] - unreleased
+
+First public release of the Tamtree community edition: an agent-first workflow
+orchestrator you can self-host. Everything below is in it.
+
+### Added
+
+#### Building
+
+- **Agents and crews.** Agents with their own instructions, model, tools,
+  skills, knowledge and policies, plus crews: a lead agent that delegates to
+  named member agents, running parallel delegations concurrently. Per-end-user
+  memory carries what an agent learns about a user from one conversation to
+  the next.
+- **Personas and trust rules.** Personas give agents a consistent voice; trust
+  rules check what an agent says before anyone sees it.
+- **Workflows.** A node canvas of triggers, connectors, control flow, Code
+  (Python and JavaScript) and a durable Wait timer, executed on Temporal for
+  durable, exactly-once runs. Steps reference earlier data as inline pills, and
+  AI steps pick a model from one grouped list. A failed Code step points at the
+  line that broke. Describe a change in plain words and the Composer proposes
+  the steps; you decide whether to keep them.
+- **Code-first flows and crews.** Write workflows in Python instead of drawing
+  them; they compile to the same YAML the editor saves.
+- **Approvals.** A workflow can pause before a risky step, such as sending a
+  refund, until a person approves or rejects it.
+- **Step Workbench.** Open a step beside its input and output, **Test step**
+  on its own, or **Continue from here** through the rest of the workflow.
+  Steps that send, charge or post dry-run during tests unless you allow them.
+  Saved test cases carry mocks and checks and can run against the draft.
+- **Versions and promotion.** Publishing makes an immutable version with a
+  diff view and rollback. **Export** and **Import workflow** move a tested
+  workflow between instances, and a re-import updates the existing workflow
+  instead of copying it, keeping its triggers, webhook URL and run history.
+- **Triggers.** Webhooks (sender verification, idempotency header, sandboxed
+  replies), schedules (overlap, catch-up and jitter policies), polling of any
+  JSON endpoint with a durable cursor, and Digest, which collects items from
+  many runs and acts on them once. Webhook and poll triggers can filter events
+  before a run starts. Each trigger shows its last fire, counts and next check.
+
+#### AI
+
+- **Models.** LiteLLM over 100+ API and local providers, with per-workspace
+  model profiles, smart-routing tiers and fallback. AWS Bedrock signs in with
+  access keys or an AWS role.
+- **Tools and MCP.** Register external MCP servers by URL, review and approve
+  their tools, and catch a server that changes a tool after approval. Tamtree
+  is an MCP server too: at `/v1/mcp` an API key lists and runs published
+  workflows (`flows_list`, `flows_run`). Each tool call is an in-process `/v1`
+  request made with the caller's key, so it gets the same authentication, rate
+  limits, scope and project checks and audit as the REST call.
+- **Knowledge bases.** Tenant-isolated retrieval with hybrid keyword and
+  meaning search on pgvector by default, Qdrant as an optional extra
+  (`tamtree-server[qdrant]`), your own OpenSearch cluster per workspace
+  (`tamtree-server[opensearch]`), or your own knowledge service over HTTP.
+- **Skills.** A listing and editor with version history and restore. Draft or
+  refine a skill with AI, import one from Git (including private repositories
+  through a stored credential), a file or a paste, and get an alert when an
+  imported skill's repository moves. Every version passes a safety scan that
+  explains its findings.
+- **Guardrails and evals.** Inline and async guardrails, evaluation suites,
+  and a promotion gate that blocks publishing a version that scores below its
+  threshold. User feedback on an agent's answers can be turned into a proposed
+  fix that has to pass your tests before it goes live.
+
+#### Connecting
+
+- **AWS.** One *AWS role* connection, made from a CloudFormation template, for
+  Lambda functions, Bedrock models, S3 buckets, or all three, so no access keys
+  are stored. S3 steps get, put and list objects and create signed URLs.
+- **Cloud Functions.** Call your own functions with attachments in and out,
+  a *Check first* mode, function-reported error codes and "don't retry", and
+  input and output shapes the function describes itself.
+- **Apps.** Publish your own Python or JavaScript code as an App and call its
+  functions from a workflow step.
+- **Google Sheets.** Work through a sheet one row at a time, taking the next
+  row that needs doing and marking it done. Users connect a sheet by sharing
+  it with the instance's Google bot, with no key to download.
+- **Social video upload** (`tamtree-server[social]`). Upload a rendered video
+  to YouTube Shorts, Facebook Reels, Instagram Reels and TikTok with your own
+  platform apps.
+- **Embeddable chat widget.** A dependency-free widget under 50 kB gzipped,
+  with origin allow-listing, token authentication, streaming and file upload.
+- **Public API.** A versioned `/v1` API with scoped API keys, per-key
+  concurrency and budget limits, an SSE run stream, and generated Python and
+  TypeScript clients. `GET /v1/me` lets a key read itself: its workspace,
+  expiry, the scopes it was minted with and the scopes it holds now.
+
+#### Running
+
+- **Workspaces.** Per-workspace row-level isolation, concurrent-run quotas, a
+  monthly budget kill-switch, Git-based configuration sync (`tamtree pull`,
+  `push`, `diff`), an assets library for the files workflows make and use, and
+  one search box for workflows, agents, runs, knowledge bases and settings.
+- **Governance.** Workspace policies, an append-only audit log, and a
+  credential store (API key, basic, bearer, OAuth2 with serialized refresh)
+  whose types guide you through their setup step by step.
+- **Sign-in.** Password sign-in with an optional second factor from an
+  authenticator app, with ten single-use recovery codes; a workspace owner can
+  reset a member's factor. Sign in with Google, GitHub, GitLab, Microsoft or
+  your own OpenID Connect provider by setting its `TAMTREE_AUTH_*` variables.
+  Signing in this way never opens sign-up: a new person needs an invite, or an
+  email domain listed in `TAMTREE_AUTH_DOMAIN_MAP`.
+- **Self-hosting.** A production Docker image, a `tamtree all` supervisor, a
+  Docker Compose stack with profiles, and a Helm chart (a Deployment per role,
+  KEDA worker autoscaling, bundled or external infrastructure, S3 object
+  storage for multiple nodes). `make setup-compose TAG=<tag>` and
+  `make setup-helm TAG=<tag>` run any release side by side with an existing
+  install.
+- **Operations.** Run traces can go to an observability platform you already
+  use (Grafana Tempo, Langfuse, Datadog, Jaeger). Every database connection
+  starts with a statement timeout, an idle-in-transaction timeout and JIT off,
+  tunable with `TAMTREE_DB_*` variables. The bundled Postgres preloads
+  `pg_stat_statements` and logs statements slower than 500 ms, and
+  `tamtree db top-queries` prints the most expensive ones.
+
+#### Extending
+
+- **Plugins and extensions.** The plugin SDK (`CONTRACTS_VERSION` 2.15.0),
+  `tamtree new plugin` and `tamtree new extension` scaffolds, `tamtree plugin
+  test`, a per-protocol interface reference, and build-time installation of
+  third-party plugins. Template packages bundle workflows, agents and their
+  settings for others to install and connect to their own accounts.
+- **For contributors.** `make perf-seed` builds a scratch database with a
+  synthetic multi-tenant dataset, and `make perf-check` checks the query plans
+  of the hot list and lookup queries against it.
+
+### Security
+
+Secure defaults in this release:
+
+- Sign-up closes after the first account unless `TAMTREE_ALLOW_OPEN_SIGNUP` is
+  set, and changing the instance's plugin set needs an instance operator.
+- In runs started from outside (webhooks, forms, polled inboxes, chat with an
+  end user), agent tools with side effects wait for approval. After an agent
+  reads untrusted content, sending data to an address it chose waits for
+  approval too. `allow_autonomous` opts a single tool out.
+- Webhook replies are served sandboxed, and webhooks can be served from a host
+  of their own (`TAMTREE_WEBHOOK_PUBLIC_URL`).
+- The API and webhook processes run without the schema owner's database
+  credentials.
+- Secure deployments use a `__Host-` session cookie.
+- Second-factor secrets are sealed with `TAMTREE_ROOT_KEY`, and
+  `tamtree keys rotate-root` re-seals them.
+- A Python Code step with network access connects only to addresses that
+  passed the private-address check.
+- Bundled data services in Compose listen on `127.0.0.1` only, and the
+  production overlay requires `POSTGRES_PASSWORD`.
+
+### Deprecated
+
+- A Cloud Function reply's files under `json._files`. Read them as attachments
+  (`$binary.<name>`) instead; `json._files` will be removed in a later minor
+  release.
+- The `mcp_flow_tools` field on API keys. It is always `false` and key
+  creation no longer takes it; run a workflow over MCP with `flows_run`.
+
+### Known limitations
+
+- LLM spend by crew members inside subagents is not metered separately yet.
+  Budgets and per-key quotas count the lead agent's spend.
+- OpenSearch Serverless is not supported yet.
+- Form and button widgets, template import/export pipelines and online
+  quality sampling are planned for a later release.
+- Self-hosting limitations, with workarounds, are listed on the docs site's
+  [Known limitations](https://docs.tamtree.io/contributing/ship-it/deployment-review/)
+  page.
+
+[Unreleased]: https://github.com/tamtree-ai/tamtree/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/tamtree-ai/tamtree/releases/tag/v0.1.0

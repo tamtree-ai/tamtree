@@ -1,0 +1,224 @@
+openapi: 3.1.0
+info:
+  title: Tamtree knowledge HTTP contract
+  version: "1.0"
+  summary: What a service implements to back a Tamtree knowledge base over HTTP.
+  description: |
+    A knowledge base whose backing is the core `http` provider searches a service
+    that implements this contract. The service owns storage and retrieval; Tamtree
+    keeps no chunk text, no vectors and no original files: the knowledge lives
+    only in the store you bring.
+
+    Only `POST /search` is required. `POST /documents` and
+    `DELETE /documents/{document_id}` are needed for Studio's upload screens and
+    for privacy erase; `GET /capabilities` and `GET /health` let Studio show what
+    the service can do and whether it is reachable.
+
+    **Base URL and auth.** The base URL and the credentials live on a
+    `knowledge_http` credential: `url`, an optional bearer `token`, and an
+    optional Standard Webhooks `signing_secret`. With a token, every request
+    carries `Authorization: Bearer <token>`. With a signing secret, every
+    request also carries `webhook-id`, `webhook-timestamp` and
+    `webhook-signature`, signed over the exact request body (empty for
+    `GET`/`DELETE`). Tamtree never follows a redirect with either attached.
+
+    **Tenancy.** Every request names `workspace_id` and `kb_id`. A service that
+    backs more than one knowledge base must scope every read and write by both.
+
+    **Errors.** A `5xx`, a timeout or a refused connection is reported to the
+    agent as "the knowledge store is unreachable" and may be retried. A `4xx` is
+    a request the service refused, reported with the response's `error` text.
+servers:
+  - url: https://knowledge.example.com
+security:
+  - bearer: []
+  - {}
+paths:
+  /search:
+    post:
+      operationId: search
+      summary: Ranked chunks for a query. Required.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SearchRequest" }
+      responses:
+        "200":
+          description: At most `k` chunks, best first. No match is an empty list.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SearchResponse" }
+        "4XX": { $ref: "#/components/responses/Error" }
+        "5XX": { $ref: "#/components/responses/Error" }
+  /documents:
+    post:
+      operationId: ingestDocuments
+      summary: Index documents Tamtree hands over. Optional (`capabilities.ingest`).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/IngestRequest" }
+      responses:
+        "200":
+          description: One result per document. One failure never fails the batch.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/IngestResponse" }
+        "4XX": { $ref: "#/components/responses/Error" }
+        "5XX": { $ref: "#/components/responses/Error" }
+  /documents/{document_id}:
+    delete:
+      operationId: deleteDocument
+      summary: Delete one document and all its chunks. Optional; privacy erase needs it.
+      parameters:
+        - { name: document_id, in: path, required: true, schema: { type: string } }
+        - { name: workspace_id, in: query, required: true, schema: { type: string } }
+        - { name: kb_id, in: query, required: true, schema: { type: string } }
+      responses:
+        "204": { description: Deleted, or never existed. }
+        "4XX": { $ref: "#/components/responses/Error" }
+        "5XX": { $ref: "#/components/responses/Error" }
+  /capabilities:
+    get:
+      operationId: capabilities
+      summary: What the service can do. Optional; absent means search only.
+      responses:
+        "200":
+          description: Every field defaults to false.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Capabilities" }
+  /health:
+    get:
+      operationId: health
+      summary: A cheap reachability probe that must not search. Optional.
+      responses:
+        "200":
+          description: Reachable.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Health" }
+components:
+  securitySchemes:
+    bearer: { type: http, scheme: bearer }
+  responses:
+    Error:
+      description: The request failed.
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              error: { type: string }
+  schemas:
+    SearchRequest:
+      type: object
+      required: [workspace_id, kb_id, query]
+      properties:
+        workspace_id: { type: string }
+        kb_id: { type: string }
+        query: { type: string }
+        variants:
+          type: array
+          items: { type: string }
+          description: Extra phrasings of `query`. Use them or ignore them.
+        k: { type: integer, minimum: 1, maximum: 50, default: 5 }
+        filters:
+          type: object
+          additionalProperties: true
+          description: Metadata equality filters. Honour them if `capabilities.filters`.
+        threshold:
+          type: [number, "null"]
+          description: Drop hits scoring below this, on the service's own scale.
+        principal:
+          type: [string, "null"]
+          description: The end user, sent only when `capabilities.acl`.
+        options:
+          type: object
+          additionalProperties: true
+          description: The KB's own options for this service, passed through untouched.
+    SearchResponse:
+      type: object
+      required: [chunks]
+      properties:
+        chunks:
+          type: array
+          maxItems: 50
+          items: { $ref: "#/components/schemas/Chunk" }
+    Chunk:
+      type: object
+      required: [id, text]
+      properties:
+        id: { type: string, description: Stable for the same chunk across searches. }
+        document_id: { type: string }
+        document_title: { type: string }
+        ord: { type: integer, description: Position within its document. }
+        text: { type: string }
+        score: { type: number }
+        metadata: { type: object, additionalProperties: true }
+        citation: { $ref: "#/components/schemas/Citation" }
+    Citation:
+      type: object
+      properties:
+        uri: { type: string }
+        title: { type: string }
+        page: { type: integer }
+        bbox:
+          type: array
+          items: { type: number }
+          minItems: 4
+          maxItems: 4
+          description: "[x0, y0, x1, y1], top-left origin, in the page's coordinates."
+        provider_doc_id: { type: string }
+        image_ref: { type: string }
+    IngestRequest:
+      type: object
+      required: [workspace_id, kb_id, documents]
+      properties:
+        workspace_id: { type: string }
+        kb_id: { type: string }
+        documents:
+          type: array
+          items:
+            type: object
+            required: [document_id, content_base64]
+            properties:
+              document_id: { type: string, description: "Tamtree's id; delete uses it." }
+              title: { type: string }
+              uri: { type: string }
+              mime_type: { type: string }
+              content_base64: { type: string, description: The original bytes. }
+              metadata: { type: object, additionalProperties: true }
+    IngestResponse:
+      type: object
+      required: [results]
+      properties:
+        results:
+          type: array
+          items:
+            type: object
+            required: [document_id]
+            properties:
+              document_id: { type: string }
+              provider_doc_id: { type: string }
+              chunk_count: { type: integer }
+              error: { type: [string, "null"] }
+    Capabilities:
+      type: object
+      properties:
+        hybrid: { type: boolean }
+        rerank: { type: boolean }
+        filters: { type: boolean }
+        acl: { type: boolean }
+        ingest: { type: boolean }
+        sync: { type: boolean }
+        multimodal: { type: boolean }
+        answer_synthesis: { type: boolean }
+    Health:
+      type: object
+      required: [ok]
+      properties:
+        ok: { type: boolean }
+        detail: { type: string }

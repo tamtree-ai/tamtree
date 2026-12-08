@@ -1,0 +1,35 @@
+{
+  "api_version": "tamtree.dev/v1",
+  "flow_type": "pipeline",
+  "nodes": [
+    {
+      "id": "start",
+      "type": "tamtree.manual_trigger",
+      "position": [0.0, 0.0]
+    },
+    {
+      "id": "greet",
+      "type": "tamtree.set",
+      "position": [200.0, 0.0],
+      "params": {"fields": {"greeting": "hello"}}
+    },
+    {
+      "id": "pause",
+      "type": "tamtree.wait",
+      "position": [400.0, 0.0],
+      "params": {"seconds": 2}
+    },
+    {
+      "id": "farewell",
+      "type": "tamtree.set",
+      "position": [600.0, 0.0],
+      "params": {"fields": {"farewell": "bye"}}
+    }
+  ],
+  "connections": [
+    {"from_node": "start", "to_node": "greet"},
+    {"from_node": "greet", "to_node": "pause"},
+    {"from_node": "pause", "to_node": "farewell"}
+  ],
+  "nodes_in_order": ["start", "greet", "pause", "farewell"]
+}

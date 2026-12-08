@@ -1,0 +1,25 @@
+apiVersion: tamtree.dev/v1
+kind: Flow
+metadata:
+  name: bedrock-haiku-pipeline
+  display_name: Bedrock Haiku pipeline
+spec:
+  api_version: tamtree.dev/v1
+  flow_type: pipeline
+  nodes:
+    - id: start
+      type: tamtree.manual_trigger
+      position: [60.0, 160.0]
+      params: {}
+    - id: chat
+      type: tamtree.llm_chat
+      position: [320.0, 160.0]
+      params:
+        system_prompt: You are a fast, concise assistant.
+        prompt: Say hello and confirm you are running. Reply in one short sentence.
+  connections:
+    - from_node: start
+      to_node: chat
+  nodes_in_order:
+    - start
+    - chat

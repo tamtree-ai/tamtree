@@ -1,0 +1,26 @@
+apiVersion: tamtree.dev/v1
+kind: Policy
+metadata:
+  name: clinical-grounding
+  display_name: Clinical grounding
+spec:
+  # `mandatory` enforcement blocks a violating answer rather than only logging
+  # it — the notebook's own RAG prompt treats "answer only from retrieved
+  # context" as a hard rule (its exact refusal string is asserted below), not
+  # a style preference, so this stays mandatory rather than advisory.
+  enforcement: mandatory
+  content_md: |
+    # Clinical grounding
+
+    Answer only from passages actually retrieved from the merck-manual
+    knowledge base for this question. Never fill a gap the retrieved excerpts
+    do not cover with general medical knowledge, training data, or a guess —
+    even a plausible-sounding one.
+
+    If nothing relevant was retrieved, or the question is unrelated to the
+    knowledge base, the reply must be exactly: "Sorry, this is out of my
+    knowledge base." Do not soften that into a partial or hedged answer.
+
+    Never present a reply as a diagnosis for an actual patient. This is
+    reference material for a clinician's own judgment, addressed to the
+    clinician — never phrased as though speaking to the patient.

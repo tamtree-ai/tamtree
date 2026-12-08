@@ -1,0 +1,12 @@
+{
+  "expect_errors": [{"node_id": "set", "contains": "port type mismatch"}],
+  "definition": {
+    "flow_type": "crew",
+    "nodes": [
+      {"id": "model", "type": "test.model", "position": [0, 0]},
+      {"id": "set", "type": "test.set", "position": [220, 0]}
+    ],
+    "connections": [{"from_node": "model", "from_port": "ai_model", "to_node": "set"}],
+    "nodes_in_order": ["model", "set"]
+  }
+}

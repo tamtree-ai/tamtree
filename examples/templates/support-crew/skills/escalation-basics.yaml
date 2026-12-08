@@ -1,0 +1,22 @@
+apiVersion: tamtree.dev/v1
+kind: Skill
+metadata:
+  name: escalation-basics
+  display_name: Escalation basics
+spec:
+  content_md: |
+    ---
+    name: Escalation basics
+    description: When and how to escalate a support conversation to a human.
+    ---
+
+    # Escalation basics
+
+    Escalate to a human when any of these hold:
+
+    - The customer explicitly asks for a person.
+    - The conversation involves billing disputes or refunds above policy.
+    - You have exchanged four messages without resolving the issue.
+
+    When escalating, summarise the issue in two sentences and include what
+    was already tried, so the human picks up without repeating questions.

@@ -1,0 +1,591 @@
+{
+  "$defs": {
+    "BinaryRef": {
+      "description": "Reference to binary payload in the object store \u2014 never inline bytes.\n\nWith `source` set the bytes start outside Tamtree: `storage_key`\nis then where they are stored *if* a step reads them, in the run's scratch\nprefix, and `get_binary` fetches them from `source` the first time. Only\nplatform code that makes such a ref signs it (`source_sig`); a `source`\nwithout a valid signature is never read, so an item a Code node or a\nwebhook shaped cannot make Tamtree fetch on its behalf.",
+      "properties": {
+        "file_name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "File Name"
+        },
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "mime_type": {
+          "title": "Mime Type",
+          "type": "string"
+        },
+        "size_bytes": {
+          "title": "Size Bytes",
+          "type": "integer"
+        },
+        "source": {
+          "anyOf": [
+            {
+              "discriminator": {
+                "mapping": {
+                  "s3": "#/$defs/S3Source",
+                  "url": "#/$defs/UrlSource"
+                },
+                "propertyName": "kind"
+              },
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/UrlSource"
+                },
+                {
+                  "$ref": "#/$defs/S3Source"
+                }
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source"
+        },
+        "source_sig": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source Sig"
+        },
+        "storage_key": {
+          "title": "Storage Key",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "mime_type",
+        "size_bytes",
+        "storage_key"
+      ],
+      "title": "BinaryRef",
+      "type": "object"
+    },
+    "Connection": {
+      "additionalProperties": false,
+      "properties": {
+        "from_node": {
+          "title": "From Node",
+          "type": "string"
+        },
+        "from_port": {
+          "default": "main",
+          "title": "From Port",
+          "type": "string"
+        },
+        "to_node": {
+          "title": "To Node",
+          "type": "string"
+        },
+        "to_port": {
+          "default": "main",
+          "title": "To Port",
+          "type": "string"
+        }
+      },
+      "required": [
+        "from_node",
+        "to_node"
+      ],
+      "title": "Connection",
+      "type": "object"
+    },
+    "FlowSettings": {
+      "additionalProperties": false,
+      "description": "Flow-level settings. `error_flow_id` names the pipeline flow to\ninvoke with the error payload when a top-level run of this flow fails\n(error workflows); the payload arrives at that flow's Error Trigger\nnode. An error run never dispatches a further error run (no cascades).",
+      "properties": {
+        "error_flow_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Error Flow Id"
+        },
+        "test_data_sources": {
+          "additionalProperties": {
+            "$ref": "#/$defs/TestDataSource"
+          },
+          "title": "Test Data Sources",
+          "type": "object"
+        }
+      },
+      "title": "FlowSettings",
+      "type": "object"
+    },
+    "Item": {
+      "description": "One unit of data on a port; `json` carries structured data, `binary` named attachments.",
+      "properties": {
+        "binary": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "$ref": "#/$defs/BinaryRef"
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Binary"
+        },
+        "json": {
+          "additionalProperties": true,
+          "title": "Json",
+          "type": "object"
+        }
+      },
+      "title": "Item",
+      "type": "object"
+    },
+    "NodeInstance": {
+      "additionalProperties": false,
+      "properties": {
+        "credentials": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Credentials",
+          "type": "object"
+        },
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "note": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Note"
+        },
+        "params": {
+          "additionalProperties": true,
+          "title": "Params",
+          "type": "object"
+        },
+        "position": {
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "title": "Position",
+          "type": "array"
+        },
+        "settings": {
+          "$ref": "#/$defs/NodeSettings"
+        },
+        "type": {
+          "title": "Type",
+          "type": "string"
+        },
+        "type_version": {
+          "default": 1,
+          "title": "Type Version",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "position"
+      ],
+      "title": "NodeInstance",
+      "type": "object"
+    },
+    "NodeSettings": {
+      "additionalProperties": false,
+      "properties": {
+        "max_retries": {
+          "default": 3,
+          "maximum": 5,
+          "minimum": 0,
+          "title": "Max Retries",
+          "type": "integer"
+        },
+        "on_error": {
+          "default": "stop",
+          "enum": [
+            "stop",
+            "continue",
+            "error_output"
+          ],
+          "title": "On Error",
+          "type": "string"
+        },
+        "retry_on_fail": {
+          "default": false,
+          "title": "Retry On Fail",
+          "type": "boolean"
+        },
+        "timeout_s": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Timeout S"
+        }
+      },
+      "title": "NodeSettings",
+      "type": "object"
+    },
+    "S3Source": {
+      "additionalProperties": false,
+      "description": "Where an external file lives: an object in the customer's S3, read with\n`credential_id`, a connection of the same workspace.\n\n`credential_type` and `region` may be left out by code that knows only the\nconnection's id (a step param picks it): the reader then takes the kind\nfrom the connection's fields and the region from its default.",
+      "properties": {
+        "bucket": {
+          "title": "Bucket",
+          "type": "string"
+        },
+        "credential_id": {
+          "title": "Credential Id",
+          "type": "string"
+        },
+        "credential_type": {
+          "anyOf": [
+            {
+              "enum": [
+                "aws_s3",
+                "aws_role"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Credential Type"
+        },
+        "key": {
+          "title": "Key",
+          "type": "string"
+        },
+        "kind": {
+          "const": "s3",
+          "title": "Kind",
+          "type": "string"
+        },
+        "region": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Region"
+        },
+        "version_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Version Id"
+        }
+      },
+      "required": [
+        "kind",
+        "bucket",
+        "key",
+        "credential_id"
+      ],
+      "title": "S3Source",
+      "type": "object"
+    },
+    "TestDataSource": {
+      "additionalProperties": false,
+      "description": "Where a trigger's test fixture came from, so the editor can say so.\n\nThe fixture itself is `pinned_data[triggerId]` \u2014 items and nothing else, by\nthe item contract. Provenance is *about* the fixture rather than part\nof it, so it is recorded beside it here rather than by widening the item\nshape, which the engine, the API and every pinned step would then carry.\n\nDraft-only, exactly like the fixture: both are emptied at publish and at\ngit-sync, and the two must be emptied together or a published definition\nwould claim a source for a fixture that is no longer there.",
+      "properties": {
+        "at": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "At"
+        },
+        "kind": {
+          "enum": [
+            "manual",
+            "previous_run",
+            "captured",
+            "last_delivery"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "run_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Run Id"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "title": "TestDataSource",
+      "type": "object"
+    },
+    "UrlSource": {
+      "additionalProperties": false,
+      "description": "Where an external file can be fetched: a link, often signed and short-lived.",
+      "properties": {
+        "expires_at": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Expires At"
+        },
+        "kind": {
+          "const": "url",
+          "title": "Kind",
+          "type": "string"
+        },
+        "url": {
+          "title": "Url",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "url"
+      ],
+      "title": "UrlSource",
+      "type": "object"
+    },
+    "VariableSpec": {
+      "additionalProperties": false,
+      "description": "One run-scoped variable a flow declares (`$vars`).\n\nDeclared here rather than sprung into being by whoever writes first, so a\ntypo fails in the editor instead of resolving to `None` at 3am, and so the\neditor can offer the names before any of them has ever been written.\n\nThe type vocabulary is `ParamType`'s, deliberately \u2014 a flow author already\nknows those four words from every node's config, and `json` is the escape\nhatch for a list or an object.",
+      "properties": {
+        "default": {
+          "default": null,
+          "title": "Default"
+        },
+        "description": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Description"
+        },
+        "name": {
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+          "title": "Name",
+          "type": "string"
+        },
+        "type": {
+          "enum": [
+            "string",
+            "number",
+            "boolean",
+            "json"
+          ],
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "type"
+      ],
+      "title": "VariableSpec",
+      "type": "object"
+    }
+  },
+  "$id": "https://tamtree.dev/schemas/Flow.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "apiVersion": {
+      "const": "tamtree.dev/v1"
+    },
+    "kind": {
+      "const": "Flow"
+    },
+    "metadata": {
+      "additionalProperties": false,
+      "properties": {
+        "display_name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Display Name"
+        },
+        "managed_by": {
+          "anyOf": [
+            {
+              "const": "code",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Managed By"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "title": "ResourceMeta",
+      "type": "object"
+    },
+    "spec": {
+      "additionalProperties": false,
+      "properties": {
+        "api_version": {
+          "const": "tamtree.dev/v1",
+          "default": "tamtree.dev/v1",
+          "title": "Api Version",
+          "type": "string"
+        },
+        "connections": {
+          "items": {
+            "$ref": "#/$defs/Connection"
+          },
+          "title": "Connections",
+          "type": "array"
+        },
+        "flow_type": {
+          "enum": [
+            "pipeline",
+            "crew"
+          ],
+          "title": "Flow Type",
+          "type": "string"
+        },
+        "nodes": {
+          "items": {
+            "$ref": "#/$defs/NodeInstance"
+          },
+          "title": "Nodes",
+          "type": "array"
+        },
+        "nodes_in_order": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Nodes In Order",
+          "type": "array"
+        },
+        "pinned_data": {
+          "additionalProperties": {
+            "items": {
+              "$ref": "#/$defs/Item"
+            },
+            "type": "array"
+          },
+          "title": "Pinned Data",
+          "type": "object"
+        },
+        "settings": {
+          "$ref": "#/$defs/FlowSettings"
+        },
+        "variables": {
+          "items": {
+            "$ref": "#/$defs/VariableSpec"
+          },
+          "title": "Variables",
+          "type": "array"
+        }
+      },
+      "required": [
+        "flow_type",
+        "nodes",
+        "connections",
+        "nodes_in_order"
+      ],
+      "title": "FlowDefinition",
+      "type": "object"
+    }
+  },
+  "required": [
+    "apiVersion",
+    "kind",
+    "metadata"
+  ],
+  "title": "Tamtree Flow resource",
+  "type": "object"
+}

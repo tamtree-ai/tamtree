@@ -1,0 +1,485 @@
+name: ci
+
+# Pull requests and pushes to main run the fast gates: lint, types, tests,
+# migrations, licences, dependencies, the kernel smoke, the public wheels and
+# the generated clients and schemas. The image build and everything that needs
+# it (the Compose, prod-overlay, restore and Helm smokes, trivy) plus the
+# OpenTofu validation run only on demand (Actions -> ci -> Run workflow), for
+# example before a release. Locally: `make ci` (no Docker) and `make ci-smoke`.
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  repo-gates:
+    name: ruff + mypy + import-linter
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --all-extras
+      - run: uv run ruff check .
+      - run: uv run ruff format --check .
+      - run: uv run mypy
+      - run: uv run lint-imports
+
+  migration-history:
+    name: migrations on main are append-only
+    runs-on: ubuntu-latest
+    # test_migrations_linear.py catches a forked history. It cannot catch the
+    # repair that re-parents a migration already on main to sort the chain by
+    # timestamp: that stays single-headed and linear, and silently skips the
+    # inserted revision on every database already stamped past it.
+    steps:
+      - uses: actions/checkout@v4
+        # The baseline is origin/main, so this job needs real history — the
+        # default shallow fetch would leave the check unable to resolve it.
+        with:
+          fetch-depth: 0
+      # Stdlib + git only: no uv sync, so this stays a seconds-long job.
+      - run: python3 scripts/check_migrations_append_only.py
+
+  python-tests:
+    name: pytest ${{ matrix.package }} (cov >= ${{ matrix.cov }}%)
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # Coverage gates
+        include:
+          - { package: engine, cov: 90 }
+          - { package: kernel, cov: 85 }
+          - { package: ai, cov: 85 }
+          - { package: guardrails, cov: 85 }
+          - { package: evals, cov: 85 }
+          - { package: server, cov: 80 }
+          - { package: nodes, cov: 80 }
+          - { package: runner, cov: 80 }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --all-extras
+      - run: >
+          uv run pytest packages/${{ matrix.package }}
+          --cov=tamtree_${{ matrix.package }}
+          --cov-report=term-missing
+          --cov-fail-under=${{ matrix.cov }}
+
+  js-gates:
+    name: eslint + tsc + vitest + build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: corepack enable
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm lint
+      - run: pnpm typecheck
+      - run: pnpm test
+      - run: pnpm build
+      # The embeddable widget bundle must stay under the gz budget.
+      - run: pnpm --filter @tamtree/widget size
+
+  license-audit:
+    name: license audit + n8n ban
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: uv sync --all-extras
+      - run: corepack enable
+      - run: pnpm install --frozen-lockfile
+      - run: uv run pip-licenses --from=mixed --format=json --output-file=py-licenses.json
+      - run: pnpm licenses list --json > js-licenses.json
+      - run: uv run python scripts/audit_licenses.py py-licenses.json js-licenses.json
+      - name: n8n package ban
+        run: |
+          ! grep -riE '"n8n|n8n-nodes|@n8n/' \
+            pyproject.toml uv.lock pnpm-lock.yaml package.json \
+            packages/*/pyproject.toml packages/*/package.json
+
+  deps-audit:
+    name: dependency vulnerability gate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: corepack enable
+      - run: pnpm install --frozen-lockfile
+      - run: make deps-audit
+
+  kernel-smoke:
+    name: tamtree-kernel-smoke (release-blocking)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      # Kernel-only env (sdk + engine + server, zero plugin packages) +
+      # the smoke itself — the microkernel claim, falsifiable.
+      - run: make kernel-smoke
+
+  public-wheels:
+    name: the public wheels stand alone
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      # Builds tamtree-plugin-sdk + tamtree-exec, installs only those into a
+      # fresh venv, imports their whole surface, asserts the kernel is absent,
+      # and runs the example plugin's contract tests against them — so "no
+      # monorepo checkout needed" is tested rather than asserted.
+      - run: make public-wheels-check
+
+  clients:
+    name: generated client SDKs are committed + current
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - uses: actions/setup-node@v4
+      - run: corepack enable
+      # Regenerate both clients from the /v1 OpenAPI schema and fail if the
+      # committed clients/ are stale — deterministic (pinned tool versions).
+      - run: make clients-check
+
+  schemas:
+    name: resource JSON Schemas are committed + current
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      # Regenerate the kind schemas from the SDK models and fail if the
+      # committed schemas/ are stale — deterministic (pydantic model_json_schema).
+      - run: make schemas-check
+
+  # ---- Deployment jobs -------------------------------------------------
+  # Build the production image once and share it (as a tarball artifact) with
+  # the Compose smoke, kind/Helm smoke, and trivy scan below.
+  build-image:
+    if: github.event_name == 'workflow_dispatch'
+    name: build production image
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: Build image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/docker/Dockerfile
+          tags: tamtree:ci
+          load: true
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+          outputs: type=docker,dest=/tmp/tamtree-image.tar
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tamtree-image
+          path: /tmp/tamtree-image.tar
+          retention-days: 1
+
+  compose-smoke:
+    name: Compose smoke (up → health → scripted run)
+    needs: build-image
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - uses: actions/download-artifact@v4
+        with:
+          name: tamtree-image
+          path: /tmp
+      - run: docker load --input /tmp/tamtree-image.tar
+      - name: Bring the stack up (4 containers + init jobs), wait for health
+        working-directory: deploy/docker
+        env:
+          TAMTREE_IMAGE: tamtree:ci
+          TAMTREE_ROOT_KEY: ci-root-key-0123456789abcdef0123456789abcdef
+          TAMTREE_JWT_SECRET: ci-jwt-secret-0123456789abcdef0123456789abcdef
+        run: docker compose up -d --wait --wait-timeout 300
+      - name: Scripted API flow run (register → publish → run → succeeded)
+        run: uv run --with httpx python scripts/deploy_smoke.py --base-url http://localhost:8000
+      # Plugin-set drift gate. third-party-plugins.txt is GENERATED from
+      # the declared plugin set and installed at image build time, so a stale
+      # file means the image ships different code from what the operator
+      # declared. The check needs a database, which this job already has up —
+      # standing up another one for it would be the only reason it stayed
+      # unwired for so long.
+      - name: Plugin requirements match the declared set
+        run: make plugins-requirements-check
+      - name: Dump logs on failure
+        if: failure()
+        working-directory: deploy/docker
+        run: docker compose logs --tail 200
+      - name: Tear down
+        if: always()
+        working-directory: deploy/docker
+        env:
+          TAMTREE_ROOT_KEY: ci
+          TAMTREE_JWT_SECRET: ci
+        run: docker compose down -v
+
+  prod-compose-smoke:
+    name: Prod overlay smoke (TLS → health → no leaked ports or secrets)
+    needs: build-image
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - uses: actions/download-artifact@v4
+        with:
+          name: tamtree-image
+          path: /tmp
+      - run: docker load --input /tmp/tamtree-image.tar
+      # File-backed secrets are the shape this overlay exists to prove, so the
+      # smoke runs the same init script an operator does rather than exporting
+      # the values — which would exercise the thing we are eliminating.
+      - name: Generate secret files
+        working-directory: deploy/docker
+        run: ./secrets/init.sh
+      - name: Bring the stack up behind Caddy, wait for health
+        working-directory: deploy/docker
+        env:
+          COMPOSE_FILE: docker-compose.yml:docker-compose.prod.yml
+          TAMTREE_IMAGE: tamtree:ci
+          # localhost is not a public name, so Caddy issues from its own
+          # internal CA and makes no ACME request. That keeps the smoke offline
+          # and off Let's Encrypt's rate limits.
+          DOMAIN: localhost
+          TAMTREE_PUBLIC_URL: https://localhost
+          # The prod overlay's backup sidecar declares this with `:?`,
+          # deliberately refusing an on-box default. Compose interpolates every
+          # service regardless of profile, so `up` fails without it even though
+          # this job never enables the backup profile.
+          RESTIC_REPOSITORY: /var/backups/repo
+        run: docker compose up -d --wait --wait-timeout 420
+      - name: Studio and API answer over TLS
+        run: |
+          set -eux
+          # --insecure: the certificate comes from Caddy's internal CA, which
+          # this runner has no reason to trust. Termination is under test here,
+          # not the trust chain.
+          test "$(curl -sk -o /dev/null -w '%{http_code}' https://localhost/)" = 200
+          test "$(curl -sk -o /dev/null -w '%{http_code}' https://localhost/api/health)" = 200
+          # Plain HTTP must redirect, never serve.
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost/)" = 308
+      # The functional half. A health check would not have caught a broken
+      # publish path or an unwritable object store; a real run does.
+      - name: Scripted flow run over TLS (register → publish → run → succeeded)
+        run: uv run --with httpx python scripts/deploy_smoke.py --base-url https://localhost --insecure
+      - name: Only Caddy publishes ports
+        run: |
+          set -eu
+          leaked=$(docker ps --filter "label=com.docker.compose.project=tamtree" \
+                     --format '{{.Names}} {{.Ports}}' \
+                   | grep -- '->' | grep -v caddy || true)
+          if [ -n "$leaked" ]; then
+            echo "::error::app ports are published to the host:"; echo "$leaked"; exit 1
+          fi
+      - name: No secret values in `docker inspect`
+        working-directory: deploy/docker
+        run: |
+          set -eu
+          inspect=$(docker inspect tamtree-tamtree-1)
+          leaks=0
+          for f in root_key jwt_secret database_url_runtime engine_database_url; do
+            value=$(cat "secrets/$f.txt")
+            if printf '%s' "$inspect" | grep -qF "$value"; then
+              echo "::error::$f leaked into the container environment"; leaks=1
+            fi
+          done
+          # Also prove the indirection is in use, so a regression that supplies
+          # empty secrets cannot pass this job by leaking nothing at all.
+          printf '%s' "$inspect" | grep -q 'TAMTREE_ROOT_KEY_FILE=/run/secrets/root_key'
+          exit $leaks
+      - name: Dump logs on failure
+        if: failure()
+        working-directory: deploy/docker
+        env:
+          COMPOSE_FILE: docker-compose.yml:docker-compose.prod.yml
+          DOMAIN: localhost
+          TAMTREE_PUBLIC_URL: https://localhost
+          # The prod overlay's backup sidecar declares this with `:?`,
+          # deliberately refusing an on-box default. Compose interpolates every
+          # service regardless of profile, so `up` fails without it even though
+          # this job never enables the backup profile.
+          RESTIC_REPOSITORY: /var/backups/repo
+        run: docker compose logs --tail 200
+      - name: Tear down
+        if: always()
+        working-directory: deploy/docker
+        env:
+          COMPOSE_FILE: docker-compose.yml:docker-compose.prod.yml
+          DOMAIN: localhost
+          TAMTREE_PUBLIC_URL: https://localhost
+          # The prod overlay's backup sidecar declares this with `:?`,
+          # deliberately refusing an on-box default. Compose interpolates every
+          # service regardless of profile, so `up` fails without it even though
+          # this job never enables the backup profile.
+          RESTIC_REPOSITORY: /var/backups/repo
+        run: docker compose down -v
+
+  restore-smoke:
+    name: Restore smoke (seed → back up → destroy → restore → assert)
+    needs: build-image
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - uses: actions/download-artifact@v4
+        with:
+          name: tamtree-image
+          path: /tmp
+      - run: docker load --input /tmp/tamtree-image.tar
+      # The whole cycle lives in a script so it can be run locally. A gate that
+      # can only be exercised on a runner is a gate nobody exercises.
+      - name: Seed, back up, destroy, restore, assert
+        env:
+          TAMTREE_IMAGE: tamtree:ci
+          DOMAIN: localhost
+          TAMTREE_PUBLIC_URL: https://localhost
+          # A local path inside the sidecar's volume: CI needs no cloud
+          # credentials to prove that restore works, and the cost discipline
+          # says it should not have any.
+          RESTIC_REPOSITORY: /var/backups/repo
+        run: ./scripts/restore_smoke.sh
+      - name: Dump logs on failure
+        if: failure()
+        working-directory: deploy/docker
+        env:
+          COMPOSE_FILE: docker-compose.yml:docker-compose.prod.yml
+          DOMAIN: localhost
+          TAMTREE_PUBLIC_URL: https://localhost
+          RESTIC_REPOSITORY: /var/backups/repo
+        run: docker compose --profile backup logs --tail 200
+      - name: Tear down
+        if: always()
+        working-directory: deploy/docker
+        env:
+          COMPOSE_FILE: docker-compose.yml:docker-compose.prod.yml
+          DOMAIN: localhost
+          TAMTREE_PUBLIC_URL: https://localhost
+          RESTIC_REPOSITORY: /var/backups/repo
+        run: docker compose --profile backup down -v
+
+  helm-smoke:
+    name: kind Helm install + smoke
+    needs: build-image
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # The chart mirrors deploy/monitoring/alerts/ because Helm cannot read
+      # outside its own directory. One canonical copy, one gate against drift.
+      - name: Chart's alert-rule mirror is in sync
+        run: make monitoring-sync-check
+      - uses: astral-sh/setup-uv@v6
+      - uses: azure/setup-helm@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: tamtree-image
+          path: /tmp
+      - name: Create kind cluster
+        uses: helm/kind-action@v1
+      - name: Load the image into kind
+        run: |
+          docker load --input /tmp/tamtree-image.tar
+          kind load docker-image tamtree:ci --name chart-testing
+      - name: helm install (bundled infra, KEDA off — CRDs not installed here)
+        # No --wait: workers only become Ready once the post-install namespaces
+        # hook runs, so waiting on main-resource readiness first would deadlock.
+        # helm still blocks on the hook Jobs (migrate/namespaces/bucket).
+        run: |
+          helm install tt deploy/helm/tamtree \
+            --set image.repository=tamtree --set image.tag=ci --set image.pullPolicy=Never \
+            --set keda.enabled=false \
+            --set secrets.rootKey=ci-root-key-0123456789abcdef0123456789abcdef \
+            --set secrets.jwtSecret=ci-jwt-secret-0123456789abcdef0123456789abcdef \
+            --timeout 600s
+      - name: Wait for the app to roll out (migrations already ran as hooks)
+        run: |
+          kubectl rollout status deploy/tt-tamtree-api --timeout=300s
+          kubectl rollout status deploy/tt-tamtree-worker-default --timeout=300s
+      - name: Port-forward the API and run the smoke
+        run: |
+          kubectl port-forward svc/tt-tamtree-api 8000:8000 &
+          for _ in $(seq 1 30); do
+            curl -fsS http://localhost:8000/api/health >/dev/null 2>&1 && break || sleep 2
+          done
+          uv run --with httpx python scripts/deploy_smoke.py --base-url http://localhost:8000
+      - name: Dump state on failure
+        if: failure()
+        run: |
+          kubectl get pods,jobs
+          kubectl describe pods -l app.kubernetes.io/part-of=tamtree | tail -100
+          kubectl logs -l app.kubernetes.io/component=api --tail 100 || true
+
+  tofu-validate:
+    if: github.event_name == 'workflow_dispatch'
+    name: OpenTofu fmt + validate + tflint
+    runs-on: ubuntu-latest
+    # No cloud credentials, ever (invariant). `plan` and `apply` are the
+    # operator's, run against their own account — so this job proves the HCL is
+    # well-formed and internally consistent, and cannot prove a stack applies.
+    # A wrong resource argument surfaces at `plan`, which only you can run.
+    strategy:
+      fail-fast: false
+      matrix:
+        dir:
+          - deploy/tofu/modules/cloud-init-compose
+          - deploy/tofu/stacks/hetzner-single-vm
+          - deploy/tofu/stacks/do-single-vm
+    steps:
+      - uses: actions/checkout@v4
+      - uses: opentofu/setup-opentofu@v1
+        with:
+          tofu_version: 1.12.5
+      - name: fmt
+        run: tofu fmt -check -recursive ${{ matrix.dir }}
+      - name: init (no backend, lockfile-pinned providers)
+        working-directory: ${{ matrix.dir }}
+        run: tofu init -backend=false -input=false
+      - name: validate
+        working-directory: ${{ matrix.dir }}
+        run: tofu validate
+      - uses: terraform-linters/setup-tflint@v4
+        with:
+          tflint_version: v0.64.0
+      - name: tflint
+        working-directory: ${{ matrix.dir }}
+        run: |
+          tflint --init --config "$GITHUB_WORKSPACE/deploy/tofu/.tflint.hcl"
+          tflint --config "$GITHUB_WORKSPACE/deploy/tofu/.tflint.hcl"
+
+  trivy-scan:
+    name: trivy image scan
+    needs: build-image
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: tamtree-image
+          path: /tmp
+      - run: docker load --input /tmp/tamtree-image.tar
+      - name: Scan for HIGH/CRITICAL with a known fix
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: tamtree:ci
+          format: table
+          exit-code: "1"
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          vuln-type: os,library

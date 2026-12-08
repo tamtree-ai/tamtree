@@ -1,0 +1,45 @@
+# Tamtree on one server, managed by systemd.
+#
+#   sudo cp deploy/docker/tamtree.service /etc/systemd/system/
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now tamtree
+#
+# Edit WorkingDirectory and User to match where you cloned the repo and who owns
+# it. Everything else should work unmodified.
+#
+# This unit exists so a reboot brings the stack back without anyone logging in.
+# The containers already carry `restart: unless-stopped`, which handles a crash
+# but not a cold boot — Docker restores those containers, and this makes sure
+# compose has reconciled the whole stack (including any config change made while
+# the box was down) before the machine is considered up.
+
+[Unit]
+Description=Tamtree (Docker Compose, production overlay)
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+WorkingDirectory=/opt/tamtree/deploy/docker
+User=tamtree
+Group=docker
+
+# `up -d --wait` blocks until every service reports healthy, so a failed
+# migration or an unreachable database makes `systemctl start` fail loudly
+# instead of returning success over a half-started stack.
+ExecStart=/usr/bin/docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --wait --wait-timeout 300
+ExecStop=/usr/bin/docker compose -f docker-compose.yml -f docker-compose.prod.yml down
+# `systemctl reload tamtree` after editing .env or a compose file: recreates
+# only what changed, leaving Postgres and Temporal alone if they did not.
+ExecReload=/usr/bin/docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --wait --wait-timeout 300
+
+TimeoutStartSec=600
+# Never restart in a loop: if the stack cannot come up, compose has already
+# retried the pieces that are retryable, and a systemd loop only obscures the
+# error in the journal.
+Restart=no
+
+[Install]
+WantedBy=multi-user.target

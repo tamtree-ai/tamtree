@@ -1,0 +1,13 @@
+[plugin]
+name = "tamtree-dbplugin"
+version = "0.1.0"
+kinds = ["plugin"]
+
+[contracts]
+sdk = "^2.0"
+
+[capabilities]
+permissions = ["database"]
+
+[entry_points]
+"tamtree.plugins" = "tamtree_dbplugin:register"

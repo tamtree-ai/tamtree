@@ -1,0 +1,228 @@
+{{/* P5.2 — network posture, off by default.
+
+     Each rule below names the architectural invariant it encodes. The policy is
+     short because the architecture is: Tamtree services never call each other
+     over HTTP (§ "no east-west HTTP"), they coordinate through Postgres, Redis
+     and Temporal. So there is no rule permitting pod-to-pod traffic between
+     Tamtree roles, and that absence is the point — it is not an omission.
+
+     ⚠️ Enforcement is your CNI's job. On a CNI that does not implement
+     NetworkPolicy every object here renders, appears in `kubectl get
+     networkpolicy`, and enforces nothing. */}}
+{{- if .Values.networkPolicy.enabled }}
+{{- $root := . }}
+{{- $np := .Values.networkPolicy }}
+# 1. Default-deny, both directions, for every Tamtree pod. Everything below is
+#    an exception to this; delete this document and the rest mean nothing.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "tamtree.fullname" . }}-default-deny
+  labels:
+    {{- include "tamtree.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "tamtree.selectorLabels" . | nindent 6 }}
+  policyTypes:
+    - Ingress
+    - Egress
+---
+# 2. DNS. Not an architectural allowance — a precondition. Every other egress
+#    rule below names a Service, and a Service name is unusable without DNS, so
+#    a default-deny policy that forgets this one breaks everything and looks
+#    like a database outage while doing it.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "tamtree.fullname" . }}-allow-dns
+  labels:
+    {{- include "tamtree.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "tamtree.selectorLabels" . | nindent 6 }}
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - namespaceSelector: {}
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+---
+# 3. Ingress to the two HTTP roles, from the ingress controller only.
+#    terminates TLS there; nothing else in the cluster has business reaching
+#    api or webhook, and no Tamtree pod does.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "tamtree.fullname" . }}-allow-ingress-http
+  labels:
+    {{- include "tamtree.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchExpressions:
+      - key: app.kubernetes.io/component
+        operator: In
+        values: ["api", "webhook"]
+    matchLabels:
+      {{- include "tamtree.selectorLabels" . | nindent 6 }}
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        {{- if $np.ingressControllerNamespace }}
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $np.ingressControllerNamespace }}
+        {{- else }}
+        # No controller namespace named: any namespace may reach the HTTP
+        # roles. Correct only for port-forward access; narrow it for ingress.
+        - namespaceSelector: {}
+        {{- end }}
+      ports:
+        - port: {{ .Values.api.port }}
+          protocol: TCP
+        - port: {{ .Values.webhook.port }}
+          protocol: TCP
+{{- if $np.monitoringNamespace }}
+---
+# 4. Prometheus scrapes. Without this, enabling the policy turns every metrics
+#    target red — and a monitoring stack that went dark because of a network
+#    change is the hardest kind of incident to diagnose.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "tamtree.fullname" . }}-allow-scrape
+  labels:
+    {{- include "tamtree.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "tamtree.selectorLabels" . | nindent 6 }}
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $np.monitoringNamespace }}
+      ports:
+        - port: {{ .Values.api.port }}
+          protocol: TCP
+        - port: {{ .Values.webhook.port }}
+          protocol: TCP
+        {{- if .Values.config.metricsPort }}
+        - port: {{ .Values.config.metricsPort }}
+          protocol: TCP
+        {{- end }}
+{{- end }}
+{{- if or .Values.postgresql.enabled .Values.redis.enabled .Values.temporal.enabled .Values.minio.enabled }}
+---
+# 5. Egress to the bundled infra pods. This is the whole east-west story:
+#    Postgres, Redis, Temporal, the object store. No Tamtree role appears as a
+#    destination here, because none is ever a destination.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "tamtree.fullname" . }}-allow-bundled-infra
+  labels:
+    {{- include "tamtree.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "tamtree.selectorLabels" . | nindent 6 }}
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - podSelector:
+            matchExpressions:
+              - key: app.kubernetes.io/component
+                operator: In
+                values:
+                  {{- if .Values.postgresql.enabled }}
+                  - postgresql
+                  {{- end }}
+                  {{- if .Values.redis.enabled }}
+                  - redis
+                  {{- end }}
+                  {{- if .Values.temporal.enabled }}
+                  - temporal
+                  {{- end }}
+                  {{- if .Values.minio.enabled }}
+                  - minio
+                  {{- end }}
+{{- end }}
+{{- if $np.externalInfra }}
+---
+# 6. Egress to infrastructure outside the cluster — managed Postgres, Redis,
+#    Temporal Cloud, S3. Operator-supplied, because only the operator knows the
+#    addresses. With bundled infra off and this list empty, the app cannot
+#    reach its database at all.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "tamtree.fullname" . }}-allow-external-infra
+  labels:
+    {{- include "tamtree.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "tamtree.selectorLabels" . | nindent 6 }}
+  policyTypes:
+    - Egress
+  egress:
+    {{- range $np.externalInfra }}
+    - to:
+        - ipBlock:
+            cidr: {{ .cidr }}
+      {{- with .ports }}
+      ports:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    {{- end }}
+{{- end }}
+---
+# 7. Internet egress. Worker pools call model providers and user-authored code
+#    reaches out; the api pod needs it too, because spec probes and
+#    `load_options` execute author-supplied HTTP specs in the API process
+#    (`networkPolicy.apiInternetEgress` turns that off for installs using
+#    neither). The private ranges are excluded, so this policy enforces at
+#    what TAMTREE_EGRESS_BLOCK_PRIVATE enforces in code — belt and braces on the
+#    same invariant. The webhook role is absent: it receives, it does not call.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "tamtree.fullname" . }}-allow-internet-egress
+  labels:
+    {{- include "tamtree.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchExpressions:
+      - key: app.kubernetes.io/component
+        operator: In
+        values:
+          {{- range $name, $pool := .Values.workers }}
+          - worker-{{ $name }}
+          {{- end }}
+          {{- if $np.apiInternetEgress }}
+          - api
+          {{- end }}
+    matchLabels:
+      {{- include "tamtree.selectorLabels" . | nindent 6 }}
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              {{- toYaml $np.privateCidrs | nindent 14 }}
+{{- end }}

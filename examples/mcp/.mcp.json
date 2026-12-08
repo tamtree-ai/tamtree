@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "tamtree": {
+      "type": "http",
+      "url": "http://localhost:8000/v1/mcp",
+      "headers": {
+        "Authorization": "Bearer ${TAMTREE_MCP_KEY}"
+      }
+    }
+  }
+}

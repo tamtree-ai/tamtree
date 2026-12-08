@@ -1,0 +1,13 @@
+apiVersion: tamtree.dev/v1
+kind: KnowledgeBase
+metadata:
+  name: crawled-pages
+  display_name: Crawled pages
+spec:
+  # Config only — no documents travel with a package. The flow fills it.
+  description: >-
+    Pages this workflow fetched, cleaned and indexed. Ships empty; run the
+    workflow to populate it.
+  retriever_top_k: 5
+  chunk_target_tokens: 800
+  chunk_overlap_pct: 15

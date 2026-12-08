@@ -1,0 +1,60 @@
+{
+  "name": "acme-tickets",
+  "family": "knowledge_sources",
+  "tier": "declarative",
+  "manifest": {
+    "name": "acme-tickets",
+    "display_name": "Acme Tickets",
+    "description": "Support tickets from the Acme ticketing API, indexed so the triage lead can ground answers in what customers have already reported.",
+    "icon": null,
+    "version": 1,
+    "tier": "declarative",
+    "group_label": "Bring your own",
+    "badges": [],
+    "params": [
+      {
+        "name": "api_host",
+        "label": "API host",
+        "type": "string",
+        "default": "127.0.0.1",
+        "required": true,
+        "description": "Hostname of the ticket API. A SaaS-only vendor would hardcode its host instead; a self-hosted one (Jira Server, GitLab, Confluence) templates it exactly like this. Note that a param may not carry a **port** \u2014 the host position is percent-encoded so a param cannot smuggle one, or userinfo, or a path. Ports belong in the literal part of the template, as below.",
+        "options": null,
+        "display_options": null,
+        "load_options_method": null,
+        "load_options": null,
+        "literal_only": false,
+        "max_value": null
+      },
+      {
+        "name": "project",
+        "label": "Project key",
+        "type": "string",
+        "default": "SUP",
+        "required": true,
+        "description": "Only tickets in this project are indexed.",
+        "options": null,
+        "display_options": null,
+        "load_options_method": null,
+        "load_options": null,
+        "literal_only": false,
+        "max_value": null
+      }
+    ],
+    "credentials": [
+      {
+        "type": "api_key",
+        "required": true
+      }
+    ],
+    "supports_probe": true,
+    "docs_url": null,
+    "use_cases": [],
+    "requires_service": null,
+    "cost_hint": null
+  },
+  "declared": true,
+  "capabilities": null,
+  "plugin": null,
+  "enabled": true
+}

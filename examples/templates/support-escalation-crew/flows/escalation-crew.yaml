@@ -1,0 +1,49 @@
+apiVersion: tamtree.dev/v1
+kind: Flow
+metadata:
+  name: escalation-crew
+  display_name: Escalation crew
+spec:
+  api_version: tamtree.dev/v1
+  flow_type: crew
+  nodes:
+    - id: lead
+      type: tamtree.agent
+      position: [320.0, 160.0]
+      params:
+        agent_id: escalation-lead        # slug -> installed agent id (rewritten on import)
+        segment_max_turns: 10
+        # Members are inline configured subagents. Their `tools` are
+        # inline ToolSpecs materialized by entrypoint at runtime — native
+        # tools carry no workspace ids, so they travel with the template.
+        members:
+          - name: Billing analyst
+            description: Handles invoices, duplicate charges, and refunds.
+            instructions: |
+              Verify charges against the order data you are given. Confirm or
+              deny a duplicate precisely. Prepare (never promise) refunds, and
+              record the decision with the memory tool before replying — that
+              write pauses for approval on customer-facing channels.
+            tools:
+              - id: memory.write
+                kind: native
+                entrypoint: memory.write
+                side_effecting: true
+              - id: memory.read
+                kind: native
+                entrypoint: memory.read
+                side_effecting: false
+          - name: Tech investigator
+            description: Investigates bugs and product issues.
+            instructions: |
+              Reproduce the reported problem from what the customer describes.
+              Recall earlier findings with the memory tool, then report the fix
+              as steps the customer can follow.
+            tools:
+              - id: memory.read
+                kind: native
+                entrypoint: memory.read
+                side_effecting: false
+  connections: []
+  nodes_in_order:
+    - lead

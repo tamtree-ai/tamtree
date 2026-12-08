@@ -1,0 +1,22 @@
+apiVersion: 1
+
+# Provisioned so the profile is useful the moment it boots — nobody should have
+# to click through a datasource wizard to see whether their runs are failing.
+datasources:
+  - name: Prometheus
+    type: prometheus
+    access: proxy
+    url: http://prometheus:9090
+    isDefault: true
+    jsonData:
+      timeInterval: 15s
+
+  # Present only when the `logs` profile is also running. Grafana marks an
+  # unreachable datasource as failed in the UI and carries on, which is the
+  # right behaviour here: metrics keep working without logs.
+  - name: Loki
+    type: loki
+    access: proxy
+    url: http://loki:3100
+    jsonData:
+      maxLines: 1000

@@ -1,0 +1,204 @@
+# Infra-only dev Compose ("Local development shapes").
+# The product itself runs from source via `make dev`; only backing
+# services live here. Prod Compose (app containers) lands at.
+
+name: tamtree-dev
+
+x-temporal-db: &temporal-db
+  DB: postgres12
+  DB_PORT: "5432"
+  POSTGRES_USER: tamtree
+  POSTGRES_PWD: tamtree
+  POSTGRES_SEEDS: postgres
+  DBNAME: temporal
+  VISIBILITY_DBNAME: temporal_visibility
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    # Slow-query visibility: pg_stat_statements needs preloading, and any
+    # statement over 500 ms is logged. `tamtree db top-queries` reads them.
+    command:
+      - postgres
+      - -c
+      - shared_preload_libraries=pg_stat_statements
+      - -c
+      - log_min_duration_statement=500ms
+    environment:
+      POSTGRES_USER: tamtree
+      POSTGRES_PASSWORD: tamtree
+      POSTGRES_DB: tamtree
+    # Every port here is published on loopback only: Docker's published ports
+    # bypass the host firewall, and these services use dev passwords.
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U tamtree -d tamtree"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "127.0.0.1:6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  # Same three-piece Temporal as docker-compose.yml (schema job, server,
+  # namespaces job) at the same pinned release; see the comment there.
+  # Upgrading an existing dev volume from an older release: step
+  # TEMPORAL_VERSION one minor at a time, as the README says for prod.
+  temporal-schema:
+    image: temporalio/admin-tools:${TEMPORAL_VERSION:-1.32.2}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+    environment: *temporal-db
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -eu
+        dir=/etc/temporal/schema/postgresql/v12
+        sql() {
+          temporal-sql-tool --plugin "$$DB" --ep "$$POSTGRES_SEEDS" -p "$$DB_PORT" \
+            -u "$$POSTGRES_USER" --pw "$$POSTGRES_PWD" --db "$$@"
+        }
+        for pair in "$$DBNAME:temporal" "$$VISIBILITY_DBNAME:visibility"; do
+          db="$${pair%%:*}"
+          kind="$${pair#*:}"
+          sql "$$db" create
+          sql "$$db" setup-schema -v 0.0
+          sql "$$db" update-schema -d "$$dir/$$kind/versioned"
+        done
+
+  temporal:
+    image: temporalio/server:${TEMPORAL_VERSION:-1.32.2}
+    depends_on:
+      temporal-schema:
+        condition: service_completed_successfully
+    environment:
+      <<: *temporal-db
+      BIND_ON_IP: 0.0.0.0
+      DYNAMIC_CONFIG_FILE_PATH: /etc/temporal/dynamicconfig.yaml
+    configs:
+      - source: temporal-dynamicconfig
+        target: /etc/temporal/dynamicconfig.yaml
+    ports:
+      - "127.0.0.1:7233:7233"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:7243/api/v1/system-info"]
+      interval: 10s
+      timeout: 10s
+      retries: 18
+      start_period: 30s
+
+  temporal-namespaces:
+    image: temporalio/admin-tools:${TEMPORAL_VERSION:-1.32.2}
+    depends_on:
+      temporal:
+        condition: service_healthy
+    restart: "no"
+    environment:
+      TEMPORAL_ADDRESS: temporal:7233
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - >
+        for ns in tamtree-runs tamtree-system; do
+          temporal operator namespace describe "$$ns" >/dev/null 2>&1 ||
+          temporal operator namespace create --retention 72h "$$ns";
+        done
+
+  temporal-ui:
+    image: temporalio/ui:2.58.1
+    depends_on:
+      temporal:
+        condition: service_healthy
+    environment:
+      TEMPORAL_ADDRESS: temporal:7233
+      TEMPORAL_CORS_ORIGINS: http://localhost:3000
+    ports:
+      - "127.0.0.1:8233:8080"
+
+  mailpit:
+    image: axllent/mailpit:latest
+    ports:
+      - "127.0.0.1:8025:8025"
+      - "127.0.0.1:1025:1025"
+    healthcheck:
+      test: ["CMD", "/mailpit", "readyz"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  # Opt-in: `make code-exec`. The built-in code executor, so code from
+  # `make dev` / `make worker` runs the way it does on a deployed stack —
+  # own uid, own PID and network namespace — instead of in-process on macOS,
+  # which has neither. Then set TAMTREE_CODE_EXECUTOR_URL=localhost:50061 in
+  # .env and restart the api and workers.
+  #
+  # Same rights as the base file's `code-exec`, except the port is published
+  # to localhost (the app runs on the host here) and there is no package
+  # cache: packages built on macOS are darwin wheels the Linux executor
+  # cannot load, so Code steps with packages fail here, with a message
+  # saying so. Built from the working tree: re-run `make code-exec` after
+  # changing executor-side code (tamtree_exec, the code runtime).
+  code-exec:
+    profiles: ["code-exec"]
+    build:
+      context: ../..
+      dockerfile: deploy/docker/Dockerfile
+    image: tamtree:dev-code-exec
+    command: ["code-executor"]
+    user: root
+    environment:
+      # Strict on purpose: it refuses to start without its isolation, so a
+      # running dev executor is proof the controls are there.
+      TAMTREE_ENV: prod
+      TAMTREE_CODE_EXECUTOR_ADDRESS: 0.0.0.0:50061
+      TAMTREE_SANDBOX_UID_POOL: 20000-20063
+      TAMTREE_EGRESS_BLOCK_PRIVATE: "true"
+    ports:
+      - "127.0.0.1:50061:50061"
+    cap_drop:
+      - ALL
+    cap_add:
+      - SYS_ADMIN
+      - NET_ADMIN
+      - SETUID
+      - SETGID
+      - CHOWN
+      - KILL
+      - DAC_OVERRIDE
+      - FOWNER
+    security_opt:
+      - apparmor:unconfined
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /tmp:exec,mode=1777,size=1g
+    pids_limit: 2048
+    healthcheck:
+      test:
+        ["CMD", "python", "-c", "import socket;socket.create_connection(('127.0.0.1',50061),3).close()"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+
+configs:
+  # Kept identical to docker-compose.yml's, so dev dispatches like prod.
+  temporal-dynamicconfig:
+    content: |
+      matching.enableFairness:
+        - value: true
+          constraints:
+            namespace: tamtree-runs
+
+volumes:
+  pgdata:

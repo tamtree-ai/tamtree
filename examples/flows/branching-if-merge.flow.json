@@ -1,0 +1,43 @@
+{
+  "api_version": "tamtree.dev/v1",
+  "flow_type": "pipeline",
+  "nodes": [
+    {
+      "id": "generate",
+      "type": "tamtree.code",
+      "position": [0.0, 0.0],
+      "params": {"code": "items = [{\"json\": {\"n\": n}} for n in range(1, 5)]"}
+    },
+    {
+      "id": "parity",
+      "type": "tamtree.if",
+      "position": [200.0, 0.0],
+      "params": {"condition": "{{ $json['n'] % 2 == 0 }}"}
+    },
+    {
+      "id": "even",
+      "type": "tamtree.set",
+      "position": [400.0, -100.0],
+      "params": {"fields": {"parity": "even"}}
+    },
+    {
+      "id": "odd",
+      "type": "tamtree.set",
+      "position": [400.0, 100.0],
+      "params": {"fields": {"parity": "odd"}}
+    },
+    {
+      "id": "combine",
+      "type": "tamtree.merge",
+      "position": [600.0, 0.0]
+    }
+  ],
+  "connections": [
+    {"from_node": "generate", "to_node": "parity"},
+    {"from_node": "parity", "from_port": "true", "to_node": "even"},
+    {"from_node": "parity", "from_port": "false", "to_node": "odd"},
+    {"from_node": "even", "to_node": "combine", "to_port": "main"},
+    {"from_node": "odd", "to_node": "combine", "to_port": "secondary"}
+  ],
+  "nodes_in_order": ["generate", "parity", "even", "odd", "combine"]
+}

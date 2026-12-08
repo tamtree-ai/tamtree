@@ -1,0 +1,35 @@
+/**
+ * ParamTable — name (mono) · type · `required` · description for a tool's
+ * JSON-schema parameters. Shared by the tool detail drawer's
+ * read-only view and the MCP server detail page's expandable tool rows.
+ */
+
+import { readSchemaProps } from '../../lib/tool-schema';
+import { Badge } from './badge';
+
+export function ParamTable({ schema }: { schema: Record<string, unknown> }) {
+  const props = readSchemaProps(schema);
+
+  if (props.length === 0) {
+    return (
+      <p className="text-sm text-ink-3">
+        No parameters described. Agents call this tool with a free-form input.
+      </p>
+    );
+  }
+
+  return (
+    <ul className="divide-y divide-line border-t border-line">
+      {props.map((prop) => (
+        <li key={prop.name} className="py-2">
+          <div className="flex items-center gap-2">
+            <code className="font-mono text-sm text-ink">{prop.name}</code>
+            <span className="text-xs text-ink-3">{prop.type}</span>
+            {prop.required && <Badge tone="neutral">Required</Badge>}
+          </div>
+          {prop.description && <p className="mt-0.5 text-xs text-ink-3">{prop.description}</p>}
+        </li>
+      ))}
+    </ul>
+  );
+}

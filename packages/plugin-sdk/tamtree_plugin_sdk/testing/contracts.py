@@ -1,0 +1,1453 @@
+"""Per-Protocol contract-test base classes (intro).
+
+Subclass the base for the Protocol you implement, override its `make_*`
+factory, name the subclass `Test...`, and pytest runs the conformance suite
+against your implementation. Bases are deliberately not collected directly
+(no `Test` prefix). `tamtree plugin test` runs exactly these suites.
+"""
+
+import inspect
+import json
+from datetime import UTC, datetime
+from typing import TYPE_CHECKING, Any, ClassVar, Literal
+
+import httpx
+import pytest
+from pydantic import BaseModel, TypeAdapter, ValidationError
+
+from tamtree_plugin_sdk.context import ExecutionContext, Node
+from tamtree_plugin_sdk.credential_setup import (
+    CredentialSetupProvider,
+    SetupBlock,
+    SetupContext,
+)
+from tamtree_plugin_sdk.curated import CuratedBackend, CuratedCompileError
+from tamtree_plugin_sdk.embeddings import EmbeddingProvider
+from tamtree_plugin_sdk.extensions import (
+    CredentialProvider,
+    DetectorVerdict,
+    EvalJudge,
+    GuardrailContext,
+    GuardrailDetector,
+    IngestContext,
+    JudgeScore,
+    KnowledgeSource,
+    MemoryRecord,
+    MemoryStore,
+    SkillDocument,
+    SkillSource,
+    SourceDocument,
+    TelemetryExporter,
+)
+from tamtree_plugin_sdk.functions import (
+    SYNC_CEILING_S,
+    Accepted,
+    FunctionConnection,
+    FunctionProvider,
+    FunctionRef,
+    FunctionReply,
+    FunctionRequestTooLarge,
+    FunctionThrottled,
+    FunctionTrustError,
+    Invocation,
+    PollHandle,
+    WaitMode,
+)
+from tamtree_plugin_sdk.http_client import SafeHttpClient
+from tamtree_plugin_sdk.items import BinaryRef, Item
+from tamtree_plugin_sdk.knowledge_provider import (
+    Deletable,
+    HealthCheckable,
+    Ingestable,
+    IngestDocument,
+    KnowledgeProvider,
+    ProviderCapabilities,
+    ProviderHealth,
+    RetrievalRequest,
+    Syncable,
+)
+from tamtree_plugin_sdk.manifest import NodeManifest
+from tamtree_plugin_sdk.pipeline import (
+    Block,
+    ChunkDraft,
+    ChunkEnricher,
+    Chunker,
+    ChunkerConfig,
+    DocumentInfo,
+    DocumentParser,
+    PipelineContext,
+    QueryTransform,
+    QueryVariant,
+)
+from tamtree_plugin_sdk.records import (
+    RecordConflict,
+    RecordFilter,
+    RecordMarker,
+    RecordNotFound,
+    RecordQuery,
+    RecordRef,
+    RecordSort,
+    RecordSource,
+)
+from tamtree_plugin_sdk.reranker import Reranker
+from tamtree_plugin_sdk.search import SearchProvider, SearchResult
+from tamtree_plugin_sdk.suspension import (
+    STATE_MAX_BYTES,
+    PollOutcome,
+    ResumeEvent,
+    can_poll,
+    can_resume,
+)
+from tamtree_plugin_sdk.testing.fakes import (
+    FakeBinaryPutter,
+    FakeExecutionContext,
+    FakeFunctionConnection,
+    FakeIngestContext,
+)
+from tamtree_plugin_sdk.testing.pipeline import FakePipelineContext
+from tamtree_plugin_sdk.tools import ToolLimits, ToolResult, ToolRuntime, ToolSpec
+
+if TYPE_CHECKING:
+    from tamtree_plugin_sdk.testing.node_test_kit import NodeTestKit
+from tamtree_plugin_sdk.vectorstore import (
+    Chunk,
+    ChunkFetchable,
+    ChunkIterable,
+    NeighborSearchable,
+    ScoredChunk,
+    VectorStoreAdapter,
+)
+
+
+class GuardrailDetectorContract:
+    def make_detector(self) -> GuardrailDetector:
+        raise NotImplementedError("override make_detector()")
+
+    def make_context(self, direction: str = "in") -> GuardrailContext:
+        return GuardrailContext(
+            workspace_id="ws_test",
+            direction="in" if direction == "in" else "out",
+        )
+
+    def sample_text(self) -> str:
+        return "hello world"
+
+    def test_declares_name_and_passes(self) -> None:
+        detector = self.make_detector()
+        assert isinstance(detector, GuardrailDetector)
+        assert isinstance(detector.name, str) and detector.name
+        assert detector.passes and detector.passes <= {"in", "out"}
+
+    async def test_check_returns_valid_verdict(self) -> None:
+        detector = self.make_detector()
+        verdict = await detector.check(self.sample_text(), self.make_context())
+        assert isinstance(verdict, DetectorVerdict)
+        assert 0.0 <= verdict.confidence <= 1.0
+        if verdict.action == "redact":
+            assert verdict.redacted_text is not None
+
+
+class EvalJudgeContract:
+    def make_judge(self) -> EvalJudge:
+        raise NotImplementedError("override make_judge()")
+
+    def test_declares_name(self) -> None:
+        judge = self.make_judge()
+        assert isinstance(judge, EvalJudge)
+        assert isinstance(judge.name, str) and judge.name
+
+    async def test_score_in_range_with_rationale(self) -> None:
+        judge = self.make_judge()
+        result = await judge.score("Answer must be polite.", "hi", "hello there", {})
+        assert isinstance(result, JudgeScore)
+        assert 1.0 <= result.score <= 5.0
+        assert result.rationale
+
+
+class TelemetryExporterContract:
+    """A span exporter must build without touching the network.
+
+    `build` runs at process boot, before anything is serving. An exporter that
+    dials its collector there turns a wrong endpoint into a failed boot rather
+    than a disabled trace pipeline — which is precisely the posture this
+    family must not break.
+    """
+
+    def make_exporter(self) -> TelemetryExporter:
+        raise NotImplementedError("override make_exporter()")
+
+    def test_declares_name(self) -> None:
+        exporter = self.make_exporter()
+        assert isinstance(exporter, TelemetryExporter)
+        assert isinstance(exporter.name, str) and exporter.name
+
+    def test_builds_a_span_exporter_from_plain_settings(self) -> None:
+        exporter = self.make_exporter()
+        built = exporter.build({})
+        assert built is not None
+        assert callable(getattr(built, "export", None)), "build() must return a SpanExporter"
+        assert callable(getattr(built, "shutdown", None))
+
+
+class MemoryStoreContract:
+    def make_store(self) -> MemoryStore:
+        raise NotImplementedError("override make_store()")
+
+    def make_record(self, record_id: str = "m1", scope_key: str = "u1") -> MemoryRecord:
+        return MemoryRecord(
+            id=record_id,
+            scope="user",
+            scope_key=scope_key,
+            text="prefers concise answers",
+            embedding=[1.0, 0.0],
+        )
+
+    async def test_write_then_recall(self) -> None:
+        store = self.make_store()
+        assert isinstance(store, MemoryStore)
+        await store.write("ws_a", self.make_record())
+        records = await store.recall("ws_a", "user", "u1", [1.0, 0.0], 5)
+        assert any(r.id == "m1" for r in records)
+
+    async def test_recall_is_workspace_scoped(self) -> None:
+        store = self.make_store()
+        await store.write("ws_a", self.make_record())
+        assert await store.recall("ws_b", "user", "u1", [1.0, 0.0], 5) == []
+
+    async def test_erase_removes_scope_key(self) -> None:
+        store = self.make_store()
+        await store.write("ws_a", self.make_record())
+        await store.erase("ws_a", scope_key="u1")
+        assert await store.recall("ws_a", "user", "u1", [1.0, 0.0], 5) == []
+
+
+class KnowledgeSourceContract:
+    def make_source(self) -> KnowledgeSource:
+        raise NotImplementedError("override make_source()")
+
+    def make_ingest_context(self) -> IngestContext:
+        return FakeIngestContext()
+
+    def fetch_config(self) -> dict[str, object]:
+        return {}
+
+    def test_declares_kind(self) -> None:
+        source = self.make_source()
+        assert isinstance(source, KnowledgeSource)
+        assert isinstance(source.kind, str) and source.kind
+
+    async def test_fetch_yields_source_documents(self) -> None:
+        source = self.make_source()
+        iterator = await source.fetch(dict(self.fetch_config()), self.make_ingest_context())
+        documents = [doc async for doc in iterator]
+        assert documents
+        assert all(isinstance(doc, SourceDocument) for doc in documents)
+
+
+class SkillSourceContract:
+    def make_source(self) -> SkillSource:
+        raise NotImplementedError("override make_source()")
+
+    def fetch_config(self) -> dict[str, object]:
+        return {}
+
+    def test_declares_kind(self) -> None:
+        source = self.make_source()
+        assert isinstance(source, SkillSource)
+        assert isinstance(source.kind, str) and source.kind
+
+    async def test_fetch_returns_skill_documents(self) -> None:
+        source = self.make_source()
+        documents = await source.fetch(dict(self.fetch_config()))
+        assert isinstance(documents, list)
+        assert all(isinstance(doc, SkillDocument) for doc in documents)
+
+
+class CredentialProviderContract:
+    def make_provider(self) -> CredentialProvider:
+        raise NotImplementedError("override make_provider()")
+
+    async def test_put_get_roundtrip(self) -> None:
+        provider = self.make_provider()
+        assert isinstance(provider, CredentialProvider)
+        await provider.put("ws_a", "cred_1", {"token": "s3cret"})
+        assert await provider.get("ws_a", "cred_1") == {"token": "s3cret"}
+
+    async def test_get_accepts_run_id(self) -> None:
+        # Decrypt-access audit: run-scoped fetches pass `run_id`;
+        # a provider may ignore it but must accept the keyword.
+        provider = self.make_provider()
+        await provider.put("ws_a", "cred_1", {"token": "s3cret"})
+        assert await provider.get("ws_a", "cred_1", run_id="run-1") == {"token": "s3cret"}
+
+    async def test_get_is_workspace_scoped(self) -> None:
+        provider = self.make_provider()
+        await provider.put("ws_a", "cred_1", {"token": "s3cret"})
+        with pytest.raises(KeyError):
+            await provider.get("ws_b", "cred_1")
+
+    async def test_delete_removes(self) -> None:
+        provider = self.make_provider()
+        await provider.put("ws_a", "cred_1", {"token": "s3cret"})
+        await provider.delete("ws_a", "cred_1")
+        with pytest.raises(KeyError):
+            await provider.get("ws_a", "cred_1")
+
+
+class ToolRuntimeContract:
+    def make_runtime(self) -> ToolRuntime:
+        raise NotImplementedError("override make_runtime()")
+
+    def make_tool(self, *, side_effecting: bool = False) -> ToolSpec:
+        return ToolSpec(
+            id="tool_echo",
+            kind="native",
+            side_effecting=side_effecting,
+            entrypoint="echo",
+        )
+
+    async def test_execute_returns_result(self) -> None:
+        runtime = self.make_runtime()
+        assert isinstance(runtime, ToolRuntime)
+        result = await runtime.execute(
+            self.make_tool(),
+            {"message": "hi"},
+            workspace_id="ws_a",
+            idempotency_key=None,
+            limits=ToolLimits(),
+        )
+        assert isinstance(result, ToolResult)
+        assert result.duration_ms >= 0
+
+    async def test_refuses_side_effecting_without_key(self) -> None:
+        runtime = self.make_runtime()
+        with pytest.raises(ValueError):
+            await runtime.execute(
+                self.make_tool(side_effecting=True),
+                {"message": "hi"},
+                workspace_id="ws_a",
+                idempotency_key=None,
+                limits=ToolLimits(),
+            )
+
+    async def test_deduplicates_on_replay(self) -> None:
+        runtime = self.make_runtime()
+        tool = self.make_tool(side_effecting=True)
+        first = await runtime.execute(
+            tool,
+            {"message": "hi"},
+            workspace_id="ws_a",
+            idempotency_key="run1:1:tc1",
+            limits=ToolLimits(),
+        )
+        replay = await runtime.execute(
+            tool,
+            {"message": "hi"},
+            workspace_id="ws_a",
+            idempotency_key="run1:1:tc1",
+            limits=ToolLimits(),
+        )
+        assert first.deduplicated is False
+        assert replay.deduplicated is True
+        assert replay.output == first.output
+
+    async def test_execute_accepts_binary_store(self) -> None:
+        """(CONTRACTS_VERSION 1.2.0): every conforming runtime
+        must accept the `binary_store` handle — additive, so tools that
+        never emit binary keep working unchanged."""
+        runtime = self.make_runtime()
+        putter = FakeBinaryPutter(workspace_id="ws_a", binaries={})
+        result = await runtime.execute(
+            self.make_tool(),
+            {"message": "hi"},
+            workspace_id="ws_a",
+            idempotency_key=None,
+            limits=ToolLimits(),
+            binary_store=putter,
+        )
+        assert isinstance(result, ToolResult)
+        assert isinstance(result.binary, dict)
+
+    async def test_tool_result_binary_round_trips_json(self) -> None:
+        """The idempotency cache stores `ToolResult.model_dump(mode="json")`
+        — a `binary` ref must survive that round trip unchanged."""
+        ref = BinaryRef(
+            id="b1", mime_type="image/png", size_bytes=10, storage_key="ws/ws_a/binary/b1"
+        )
+        result = ToolResult(ok=True, output={}, error=None, duration_ms=1, binary={"image": ref})
+        restored = ToolResult.model_validate(result.model_dump(mode="json"))
+        assert restored == result
+
+
+class CuratedBackendContract:
+    """Conformance for `tamtree.curated_backends`.
+
+    A curated backend's whole security claim is that a preset compiles bounded,
+    already-validated params into a **fixed argv** — so these tests are about
+    that claim rather than about whether the render looks right. They run with
+    no binary installed and no sandbox: `compile` is pure by contract, which is
+    what makes conformance checkable in a unit test at all.
+    """
+
+    def make_backend(self) -> CuratedBackend:
+        raise NotImplementedError("override make_backend()")
+
+    def sample_params(self, preset: str) -> dict[str, object]:
+        """Valid params for one preset. The default — nothing — is right for a
+        preset whose every field is optional; override for any that requires
+        one, or its compile tests skip rather than lie about having passed."""
+        return {}
+
+    def sample_inputs(self, preset: str) -> list[str]:
+        """Workdir-relative input paths handed to `compile`, in order."""
+        return ["input-0.bin"]
+
+    def test_declares_an_id_presets_and_limits(self) -> None:
+        backend = self.make_backend()
+        assert isinstance(backend, CuratedBackend)
+        assert isinstance(backend.id, str) and backend.id
+        assert backend.presets, "a backend with no presets can run nothing"
+        limits = backend.limits
+        assert limits.timeout_s > 0 and limits.memory_mb > 0 and limits.fsize_bytes > 0
+
+    def test_every_preset_is_keyed_by_its_own_name(self) -> None:
+        """The map key is what a `ToolSpec` names; a preset whose `name`
+        disagrees is reachable under one spelling and reports the other."""
+        backend = self.make_backend()
+        for key, preset in backend.presets.items():
+            assert preset.name == key, f"preset {key!r} calls itself {preset.name!r}"
+
+    def test_params_are_validated_before_any_argv_exists(self) -> None:
+        """`params_model` is the security boundary — it must be a pydantic model
+        that refuses an unknown knob rather than carrying it into `compile`."""
+        backend = self.make_backend()
+        for preset in backend.presets.values():
+            model = preset.params_model
+            assert issubclass(model, BaseModel)
+            with pytest.raises(ValidationError):
+                model(**{"__not_a_real_knob__": "; rm -rf /"})
+
+    def test_compile_returns_a_fixed_argv_and_one_output(self) -> None:
+        backend = self.make_backend()
+        for name, preset in backend.presets.items():
+            params = preset.params_model(**self.sample_params(name))
+            try:
+                command = preset.compile(
+                    binary="/usr/bin/tool", inputs=self.sample_inputs(name), params=params
+                )
+            except CuratedCompileError:
+                pytest.skip(f"preset {name!r} needs different sample inputs")
+            assert isinstance(command.argv, list) and command.argv
+            assert all(isinstance(arg, str) for arg in command.argv)
+            assert command.argv[0] == "/usr/bin/tool", "argv[0] is the resolved binary"
+            output = command.output
+            assert output.rel_path and "/" not in output.rel_path, (
+                "the output stays at the workdir root — the sandbox creates no subdirectory"
+            )
+            assert output.attachment and output.mime
+
+    def test_compile_is_pure(self) -> None:
+        """Two compiles of the same params produce the same argv. A backend that
+        stamped a timestamp or a temp path into argv would make a render
+        unreproducible and its idempotency key a lie."""
+        backend = self.make_backend()
+        for name, preset in backend.presets.items():
+            params = preset.params_model(**self.sample_params(name))
+            try:
+                first = preset.compile(
+                    binary="/usr/bin/tool", inputs=self.sample_inputs(name), params=params
+                )
+                second = preset.compile(
+                    binary="/usr/bin/tool", inputs=self.sample_inputs(name), params=params
+                )
+            except CuratedCompileError:
+                pytest.skip(f"preset {name!r} needs different sample inputs")
+            assert first.argv == second.argv
+
+
+class VectorStoreAdapterContract:
+    def make_adapter(self) -> VectorStoreAdapter:
+        raise NotImplementedError("override make_adapter()")
+
+    def make_chunk(self, chunk_id: str, text: str, embedding: list[float]) -> Chunk:
+        return Chunk(id=chunk_id, document_id="doc1", ord=0, text=text, embedding=embedding)
+
+    async def _seed(self, adapter: VectorStoreAdapter) -> None:
+        await adapter.ensure_collection("ws_a", "kb1", 2)
+        await adapter.upsert(
+            "ws_a",
+            "kb1",
+            [
+                self.make_chunk("c1", "green tea brewing guide", [1.0, 0.0]),
+                self.make_chunk("c2", "black coffee roasting notes", [0.0, 1.0]),
+            ],
+        )
+
+    async def test_dense_search_finds_upserted_chunk(self) -> None:
+        adapter = self.make_adapter()
+        assert isinstance(adapter, VectorStoreAdapter)
+        await self._seed(adapter)
+        results = await adapter.dense_search("ws_a", "kb1", [1.0, 0.0], 5)
+        assert results and results[0].chunk.id == "c1"
+        assert all(isinstance(r, ScoredChunk) for r in results)
+
+    async def test_search_returns_the_text_and_metadata_it_was_given(self) -> None:
+        """2.14.0: the store is the only place a chunk's text lives.
+        Tamtree keeps no copy, so a store that held only vectors and ids would
+        answer every search with nothing to read."""
+        adapter = self.make_adapter()
+        await adapter.ensure_collection("ws_a", "kb1", 2)
+        chunk = self.make_chunk("c9", "the text must come back", [1.0, 0.0])
+        chunk = chunk.model_copy(update={"metadata": {"page": 3, "tag": "kept"}})
+        await adapter.upsert("ws_a", "kb1", [chunk])
+        (hit,) = [r for r in await adapter.dense_search("ws_a", "kb1", [1.0, 0.0], 5)]
+        assert hit.chunk.text == "the text must come back"
+        assert hit.chunk.metadata.get("page") == 3 and hit.chunk.metadata.get("tag") == "kept"
+
+    async def test_keyword_search_finds_upserted_chunk(self) -> None:
+        adapter = self.make_adapter()
+        await self._seed(adapter)
+        results = await adapter.keyword_search("ws_a", "kb1", "coffee", 5)
+        assert any(r.chunk.id == "c2" for r in results)
+
+    async def test_hybrid_search_returns_fused_results(self) -> None:
+        adapter = self.make_adapter()
+        await self._seed(adapter)
+        results = await adapter.hybrid_search("ws_a", "kb1", "green tea", [1.0, 0.0], 5)
+        assert results and results[0].chunk.id == "c1"
+
+    async def test_iter_chunks_reads_back_every_chunk_in_order(self) -> None:
+        """2.14.0 optional `ChunkIterable`: skipped for a store without it."""
+        adapter = self.make_adapter()
+        if not isinstance(adapter, ChunkIterable):
+            pytest.skip("adapter does not implement ChunkIterable")
+        await self._seed(adapter)
+        chunks = [chunk async for chunk in adapter.iter_chunks("ws_a", "kb1")]
+        assert {chunk.id for chunk in chunks} == {"c1", "c2"}
+        assert all(chunk.text for chunk in chunks)
+        only = [c async for c in adapter.iter_chunks("ws_a", "kb1", document_id="nope")]
+        assert only == []
+        assert [c async for c in adapter.iter_chunks("ws_b", "kb1")] == []
+
+    async def test_tenant_isolation_is_unbypassable(self) -> None:
+        adapter = self.make_adapter()
+        await self._seed(adapter)
+        await adapter.ensure_collection("ws_b", "kb1", 2)
+        assert await adapter.dense_search("ws_b", "kb1", [1.0, 0.0], 5) == []
+        assert await adapter.keyword_search("ws_b", "kb1", "green", 5) == []
+
+    async def test_delete_by_chunk_ids(self) -> None:
+        adapter = self.make_adapter()
+        await self._seed(adapter)
+        await adapter.delete("ws_a", "kb1", chunk_ids=["c1"])
+        results = await adapter.dense_search("ws_a", "kb1", [1.0, 0.0], 5)
+        assert all(r.chunk.id != "c1" for r in results)
+
+    async def test_delete_by_document_id(self) -> None:
+        adapter = self.make_adapter()
+        await self._seed(adapter)
+        await adapter.delete("ws_a", "kb1", document_id="doc1")
+        assert await adapter.dense_search("ws_a", "kb1", [1.0, 0.0], 5) == []
+
+    # -- Optional neighbour expansion ----------------------------
+    #
+    # Skipped, never failed, for an adapter that does not declare
+    # `NeighborSearchable`. The capability is optional by design — a store
+    # without it degrades to no surrounding context — so demanding it here would
+    # make a conformant adapter look broken. An adapter that *does* declare it
+    # is held to the full contract, which is the point of testing it at all.
+
+    async def _seed_ordered(self, adapter: VectorStoreAdapter) -> None:
+        await adapter.ensure_collection("ws_a", "kb1", 2)
+        await adapter.upsert(
+            "ws_a",
+            "kb1",
+            [
+                Chunk(
+                    id=f"n{i}", document_id="doc1", ord=i, text=f"piece {i}", embedding=[1.0, 0.0]
+                )
+                for i in range(5)
+            ],
+        )
+
+    async def test_get_neighbors_returns_the_window_around_a_chunk(self) -> None:
+        adapter = self.make_adapter()
+        if not isinstance(adapter, NeighborSearchable):
+            pytest.skip("adapter does not declare NeighborSearchable")
+        await self._seed_ordered(adapter)
+        neighbors = await adapter.get_neighbors("ws_a", "kb1", "doc1", 2, 1)
+        # Ordered by position, and the hit itself excluded — the caller has it.
+        assert [c.ord for c in neighbors] == [1, 3]
+
+    async def test_get_neighbors_clips_at_the_document_edges(self) -> None:
+        adapter = self.make_adapter()
+        if not isinstance(adapter, NeighborSearchable):
+            pytest.skip("adapter does not declare NeighborSearchable")
+        await self._seed_ordered(adapter)
+        assert [c.ord for c in await adapter.get_neighbors("ws_a", "kb1", "doc1", 0, 2)] == [1, 2]
+        assert [c.ord for c in await adapter.get_neighbors("ws_a", "kb1", "doc1", 4, 2)] == [2, 3]
+
+    async def test_get_neighbors_at_radius_zero_returns_nothing(self) -> None:
+        adapter = self.make_adapter()
+        if not isinstance(adapter, NeighborSearchable):
+            pytest.skip("adapter does not declare NeighborSearchable")
+        await self._seed_ordered(adapter)
+        assert await adapter.get_neighbors("ws_a", "kb1", "doc1", 2, 0) == []
+
+    async def test_get_neighbors_cannot_cross_a_tenant_boundary(self) -> None:
+        """On the new query path: `document_id` reaches this method from a
+        chunk a filter selected, so scoping has to hold here too."""
+        adapter = self.make_adapter()
+        if not isinstance(adapter, NeighborSearchable):
+            pytest.skip("adapter does not declare NeighborSearchable")
+        await self._seed_ordered(adapter)
+        await adapter.ensure_collection("ws_b", "kb1", 2)
+        assert await adapter.get_neighbors("ws_b", "kb1", "doc1", 2, 2) == []
+
+    # -- Optional fetch-by-id ----------------------------------
+    #
+    # Skipped rather than failed for an adapter that does not declare
+    # `ChunkFetchable`, on the same terms as the neighbour block above: the
+    # capability is optional, a store without it degrades to no graph expansion,
+    # and one that declares it is held to the whole contract.
+
+    async def test_get_chunks_returns_the_named_chunks(self) -> None:
+        adapter = self.make_adapter()
+        if not isinstance(adapter, ChunkFetchable):
+            pytest.skip("adapter does not declare ChunkFetchable")
+        await self._seed_ordered(adapter)
+        fetched = await adapter.get_chunks("ws_a", "kb1", ["n1", "n3"])
+        assert sorted(chunk.id for chunk in fetched) == ["n1", "n3"]
+
+    async def test_get_chunks_drops_ids_it_does_not_have(self) -> None:
+        """A chunk deleted since the graph was built is a stale edge, not a bad
+        request — raising would make an ordinary reingest look like an outage."""
+        adapter = self.make_adapter()
+        if not isinstance(adapter, ChunkFetchable):
+            pytest.skip("adapter does not declare ChunkFetchable")
+        await self._seed_ordered(adapter)
+        fetched = await adapter.get_chunks("ws_a", "kb1", ["n1", "gone"])
+        assert [chunk.id for chunk in fetched] == ["n1"]
+        assert await adapter.get_chunks("ws_a", "kb1", []) == []
+
+    async def test_get_chunks_cannot_cross_a_tenant_boundary(self) -> None:
+        """and it bites harder here than on `get_neighbors`: these ids come
+        from `kb_chunk_entities`, a different table, so the scoping cannot be
+        inherited from whatever selected them."""
+        adapter = self.make_adapter()
+        if not isinstance(adapter, ChunkFetchable):
+            pytest.skip("adapter does not declare ChunkFetchable")
+        await self._seed_ordered(adapter)
+        await adapter.ensure_collection("ws_b", "kb1", 2)
+        assert await adapter.get_chunks("ws_b", "kb1", ["n1", "n2"]) == []
+
+
+class EmbeddingProviderContract:
+    """Conformance for `tamtree.embedding_providers`."""
+
+    def make_provider(self) -> EmbeddingProvider:
+        raise NotImplementedError("override make_provider()")
+
+    def sample_texts(self) -> list[str]:
+        return ["green tea brewing guide", "black coffee roasting notes"]
+
+    def is_deterministic(self) -> bool:
+        """Override to `False` for a provider whose output varies per call."""
+        return True
+
+    async def test_declares_name_and_dim(self) -> None:
+        provider = self.make_provider()
+        assert isinstance(provider, EmbeddingProvider)
+        assert isinstance(provider.name, str) and provider.name
+        assert isinstance(provider.dim, int) and provider.dim > 0
+
+    async def test_returns_one_vector_per_input_in_order(self) -> None:
+        provider = self.make_provider()
+        texts = self.sample_texts()
+        vectors = await provider.embed(texts)
+        assert len(vectors) == len(texts)
+
+    async def test_every_vector_has_the_declared_width(self) -> None:
+        """`dim` is what sizes the per-width pgvector index; a provider whose
+        output disagrees with it would silently fall off that index."""
+        provider = self.make_provider()
+        vectors = await provider.embed(self.sample_texts())
+        assert all(len(vector) == provider.dim for vector in vectors)
+        assert all(isinstance(value, float) for vector in vectors for value in vector)
+
+    async def test_empty_input_returns_empty(self) -> None:
+        provider = self.make_provider()
+        assert await provider.embed([]) == []
+
+    async def test_is_deterministic_for_a_fixed_input(self) -> None:
+        if not self.is_deterministic():
+            pytest.skip("provider declares itself non-deterministic")
+        provider = self.make_provider()
+        texts = self.sample_texts()
+        assert await provider.embed(texts) == await provider.embed(texts)
+
+
+class RerankerContract:
+    """Conformance for `tamtree.rerankers`."""
+
+    def make_reranker(self) -> Reranker:
+        raise NotImplementedError("override make_reranker()")
+
+    def make_candidates(self) -> list[ScoredChunk]:
+        return [
+            ScoredChunk(
+                chunk=Chunk(
+                    id=f"c{i}",
+                    document_id="doc1",
+                    ord=i,
+                    text=text,
+                    embedding=None,
+                ),
+                score=1.0 - i / 10,
+            )
+            for i, text in enumerate(
+                ["green tea brewing guide", "black coffee roasting notes", "oolong steeping times"]
+            )
+        ]
+
+    def query(self) -> str:
+        return "how do I brew green tea"
+
+    async def _rerank(self, *, top_n: int = 2) -> tuple[list[ScoredChunk], list[ScoredChunk]]:
+        reranker = self.make_reranker()
+        candidates = self.make_candidates()
+        result = await reranker.rerank(
+            "ws_a", self.query(), list(candidates), top_n=top_n, profile=None
+        )
+        return candidates, result
+
+    async def test_declares_name(self) -> None:
+        reranker = self.make_reranker()
+        assert isinstance(reranker, Reranker)
+        assert isinstance(reranker.name, str) and reranker.name
+
+    async def test_result_is_capped_at_top_n(self) -> None:
+        """The caller sizes its context window on `top_n` — returning more is
+        not a generous reranker, it is an overflowed prompt."""
+        _, result = await self._rerank(top_n=2)
+        assert len(result) <= 2
+
+    async def test_invents_no_candidate(self) -> None:
+        candidates, result = await self._rerank()
+        allowed = {c.chunk.id for c in candidates}
+        assert {c.chunk.id for c in result} <= allowed
+        assert len({c.chunk.id for c in result}) == len(result)
+
+    async def test_scores_are_non_increasing(self) -> None:
+        _, result = await self._rerank(top_n=3)
+        scores = [c.score for c in result]
+        assert scores == sorted(scores, reverse=True)
+
+    async def test_empty_candidates_returns_empty(self) -> None:
+        reranker = self.make_reranker()
+        assert await reranker.rerank("ws_a", self.query(), [], top_n=3, profile=None) == []
+
+
+class SearchProviderContract:
+    """Conformance for `tamtree.search_providers`.
+
+    Override `make_provider`. A provider that calls out over HTTP also
+    overrides `make_http` to return a `SafeHttpClient` whose wire is a recorded
+    transport answering `query()`, so the suite never reaches the network."""
+
+    def make_provider(self) -> SearchProvider:
+        raise NotImplementedError("override make_provider()")
+
+    def make_credential(self) -> dict[str, str]:
+        return {"api_key": "contract-test-key"}
+
+    def make_http(self) -> SafeHttpClient:
+        return SafeHttpClient()
+
+    def query(self) -> str:
+        return "how do I brew green tea"
+
+    async def _search(self, k: int) -> list[SearchResult]:
+        provider = self.make_provider()
+        async with self.make_http() as http:
+            return await provider.search(
+                self.query(), k, credential=self.make_credential(), http=http
+            )
+
+    async def test_declares_name_and_credential_type(self) -> None:
+        provider = self.make_provider()
+        assert isinstance(provider, SearchProvider)
+        assert isinstance(provider.name, str) and provider.name
+        assert isinstance(provider.display_name, str) and provider.display_name
+        assert isinstance(provider.credential_type, str) and provider.credential_type
+
+    async def test_results_are_capped_at_k(self) -> None:
+        """`k` is what the model asked for and what its context is sized on."""
+        assert len(await self._search(2)) <= 2
+
+    async def test_results_are_absolute_web_urls(self) -> None:
+        for result in await self._search(3):
+            assert isinstance(result, SearchResult)
+            assert result.url.startswith(("http://", "https://")), result.url
+            assert result.title
+
+
+#: What `FunctionProviderContract.make_connection` must be able to stage. Each is
+#: one recorded exchange (a `RecordingTransport` for an HTTP provider, a stubbed
+#: client for a cloud SDK): the contract says *what* the far side answers, the
+#: author records *how* their cloud says it.
+FunctionScenario = Literal[
+    "list",  # one or more pages of functions, ending with no cursor
+    "ok",  # a sync call that succeeds
+    "function_error",  # the function ran and failed
+    "throttled",  # the platform refused for rate
+    "untrusted",  # auth or trust failed
+    "accepted",  # an async invoke was accepted (callback-capable providers)
+    "poll",  # 202 + status URL, one "running" status, then done (polling providers)
+]
+
+
+class FunctionProviderContract:
+    """Conformance for `tamtree.function_providers`.
+
+    Override `make_provider()` and `make_connection(scenario)`. When
+    `make_connection` returns a `FakeFunctionConnection`, request counting works
+    out of the box; a provider built on a cloud SDK rather than `conn.http()`
+    overrides `network_calls()` to count its stubbed calls instead.
+    """
+
+    def make_provider(self) -> FunctionProvider:
+        raise NotImplementedError("override make_provider()")
+
+    def make_connection(self, scenario: FunctionScenario) -> FunctionConnection:
+        raise NotImplementedError("override make_connection(scenario)")
+
+    def function_ref(self) -> FunctionRef:
+        return FunctionRef(name="tamtree-echo")
+
+    def network_calls(self, conn: FunctionConnection) -> int:
+        if isinstance(conn, FakeFunctionConnection):
+            return len(conn.requests)
+        raise NotImplementedError(
+            "override network_calls(conn) when make_connection does not return a "
+            "FakeFunctionConnection"
+        )
+
+    def _call(
+        self, wait: WaitMode = "result", body: bytes = b'{"v": 1, "items": []}'
+    ) -> Invocation:
+        return Invocation(body=body, idempotency_key="idem-1", wait=wait, timeout_s=30)
+
+    async def _invoke(
+        self, scenario: FunctionScenario, wait: WaitMode = "result"
+    ) -> FunctionReply | Accepted | PollHandle:
+        provider = self.make_provider()
+        return await provider.invoke(
+            self.make_connection(scenario), self.function_ref(), self._call(wait)
+        )
+
+    async def test_declares_name_credential_types_and_consistent_limits(self) -> None:
+        provider = self.make_provider()
+        assert isinstance(provider, FunctionProvider)
+        assert isinstance(provider.name, str) and provider.name
+        assert provider.credential_types, "declare the connection types this provider accepts"
+        limits = provider.limits()
+        assert limits.sync_max_s <= SYNC_CEILING_S
+        assert "result" in limits.wait_modes
+        if limits.async_request_max_bytes is not None:
+            assert "callback" in limits.wait_modes
+
+    async def test_list_functions_pages_to_the_end(self) -> None:
+        """Pages terminate and never repeat. One page is fine — an HTTPS
+        connection *is* one function — but a cursor must lead somewhere new."""
+        provider = self.make_provider()
+        conn = self.make_connection("list")
+        names: list[str] = []
+        cursor: str | None = None
+        for _ in range(10):
+            page = await provider.list_functions(conn, region=None, cursor=cursor)
+            names.extend(f.ref.name for f in page.functions)
+            cursor = page.next_cursor
+            if cursor is None:
+                break
+        else:
+            raise AssertionError("list_functions never returned a last page")
+        assert names, "the 'list' scenario stages at least one function"
+        assert len(names) == len(set(names)), "a cursor must not repeat an earlier page"
+
+    async def test_sync_invoke_returns_the_reply(self) -> None:
+        reply = await self._invoke("ok")
+        assert isinstance(reply, FunctionReply)
+        assert reply.status == "ok"
+        assert reply.body
+
+    async def test_a_function_error_is_a_reply_not_an_exception(self) -> None:
+        """The call ran and was billed; its logs are the user's only explanation."""
+        reply = await self._invoke("function_error")
+        assert isinstance(reply, FunctionReply)
+        assert reply.status == "function_error"
+        assert reply.function_error
+
+    async def test_throttling_raises_throttled(self) -> None:
+        with pytest.raises(FunctionThrottled):
+            await self._invoke("throttled")
+
+    async def test_a_trust_failure_names_what_is_missing(self) -> None:
+        with pytest.raises(FunctionTrustError) as refused:
+            await self._invoke("untrusted")
+        assert refused.value.missing
+
+    async def test_an_oversize_request_is_refused_before_the_network(self) -> None:
+        provider = self.make_provider()
+        conn = self.make_connection("ok")
+        body = b"x" * (provider.limits().request_max_bytes + 1)
+        with pytest.raises(FunctionRequestTooLarge):
+            await provider.invoke(conn, self.function_ref(), self._call(body=body))
+        assert self.network_calls(conn) == 0
+
+    async def test_a_callback_invoke_is_accepted_not_answered(self) -> None:
+        if "callback" not in self.make_provider().limits().wait_modes:
+            pytest.skip("provider does not declare the callback wait mode")
+        result = await self._invoke("accepted", wait="callback")
+        assert isinstance(result, Accepted | PollHandle)
+
+    async def test_polling_reaches_done(self) -> None:
+        provider = self.make_provider()
+        if "polling" not in provider.limits().wait_modes:
+            pytest.skip("provider does not declare the polling wait mode")
+        conn = self.make_connection("poll")
+        handle = await provider.invoke(conn, self.function_ref(), self._call("polling"))
+        assert isinstance(handle, PollHandle)
+        for _ in range(5):
+            status = await provider.poll(conn, handle)
+            if status.done:
+                assert status.reply is not None
+                return
+        raise AssertionError("the 'poll' scenario never reached done")
+
+    async def test_never_builds_its_own_http_client(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """All HTTP goes through `conn.http()`, so the SSRF/egress policy applies.
+        The connection's client is warmed first; any *other* client is refused."""
+        provider = self.make_provider()
+        conn = self.make_connection("ok")
+        if isinstance(conn, FakeFunctionConnection) and conn.has_transport:
+            conn.http()
+
+        def refuse(*args: object, **kwargs: object) -> None:
+            raise AssertionError("provider built its own httpx client; use conn.http()")
+
+        monkeypatch.setattr(httpx.AsyncClient, "__init__", refuse)
+        monkeypatch.setattr(httpx.Client, "__init__", refuse)
+        await provider.invoke(conn, self.function_ref(), self._call())
+
+
+class NodeContract:
+    def make_node(self) -> Node:
+        raise NotImplementedError("override make_node()")
+
+    def make_context(self) -> ExecutionContext:
+        return FakeExecutionContext(inputs={"main": [Item.model_validate({"json": {"a": 1}})]})
+
+    def make_suspending_kit(self, kind: Literal["callback", "poll"]) -> "NodeTestKit | None":
+        """A `NodeTestKit` whose `run_until_suspended()` makes this node
+        suspend with a `kind` wait, and whose mocked responses also cover one
+        `poll()` for a poll wait. Required for each kind the node can finish —
+        `callback` when it implements `resume`, `poll` when it implements
+        `poll`. A node that implements neither leaves this as is."""
+        return None
+
+    def resume_event(self) -> ResumeEvent:
+        """The callback `resume` is handed in the suspension test. Override
+        when an empty JSON object is not something this node's callers send."""
+        return ResumeEvent(
+            body=b"{}", content_type="application/json", received_at=datetime.now(UTC)
+        )
+
+    def test_manifest_is_valid(self) -> None:
+        node = self.make_node()
+        assert isinstance(node, Node)
+        assert isinstance(node.manifest, NodeManifest)
+
+    def test_resume_and_poll_are_coroutines(self) -> None:
+        """The engine awaits both; a synchronous one fails every resumed step."""
+        node = self.make_node()
+        for name, has in (("resume", can_resume(node)), ("poll", can_poll(node))):
+            if has:
+                assert inspect.iscoroutinefunction(getattr(node, name)), f"{name} must be async"
+
+    @pytest.mark.parametrize("kind", ["callback", "poll"])
+    async def test_a_suspending_node_finishes_what_it_started(
+        self, kind: Literal["callback", "poll"]
+    ) -> None:
+        """For each wait the node can finish, suspend it through the kit,
+        then resume or poll it with the state it left, and check what comes
+        back is on the node's declared ports."""
+        node = self.make_node()
+        if not (can_resume(node) if kind == "callback" else can_poll(node)):
+            pytest.skip(f"node implements no {'resume' if kind == 'callback' else 'poll'}()")
+        kit = self.make_suspending_kit(kind)
+        assert kit is not None, f"override make_suspending_kit() to exercise the {kind} path"
+        suspended = await kit.run_until_suspended()
+        assert suspended.how.kind == kind
+        # The state rides the token row (≤ 64 KiB) as JSON, so it must be both.
+        assert len(json.dumps(suspended.state).encode()) <= STATE_MAX_BYTES
+        kit.state(suspended.state)
+        if kind == "callback":
+            output = await kit.resume(self.resume_event())
+        else:
+            outcome = await kit.poll()
+            assert isinstance(outcome, PollOutcome)
+            output = outcome.output or {}
+        declared = {port.name for port in node.manifest.outputs}
+        assert set(output) <= declared
+        for items in output.values():
+            assert all(isinstance(item, Item) for item in items)
+
+    async def test_execute_returns_declared_ports(self) -> None:
+        node = self.make_node()
+        output = await node.execute(self.make_context())
+        declared = {port.name for port in node.manifest.outputs}
+        assert set(output) <= declared
+        for items in output.values():
+            assert all(isinstance(item, Item) for item in items)
+
+    def test_context_carries_run_variables(self) -> None:
+        """Every context a node runs against answers `variables()` and
+        takes `set_variable`, so a node reads or writes run state without
+        asking which implementation it was handed. The write is buffered, not
+        applied — reading it back inside the same step must not find it."""
+        ctx = self.make_context()
+        assert isinstance(ctx.variables(), dict)
+        ctx.set_variable("_contract_probe", 1)
+        assert "_contract_probe" not in ctx.variables()
+
+
+class CredentialSetupProviderContract:
+    """Conformance for `tamtree.credential_setup` (credential setup).
+
+    Override `make_provider()` and `make_context()`; `steps()` lists the
+    `(step_id, choice)` pairs your provider serves, and every one is rendered.
+    A `FakeSetupContext` is the usual context. `secret_values()` names values
+    that must never come back — by default none, because a provider is never
+    handed a secret; override it if your context double carries one on purpose.
+    """
+
+    def make_provider(self) -> CredentialSetupProvider:
+        raise NotImplementedError("override make_provider()")
+
+    def make_context(self) -> SetupContext:
+        raise NotImplementedError("override make_context()")
+
+    def steps(self) -> list[tuple[str, str | None]]:
+        raise NotImplementedError("override steps() with the (step_id, choice) pairs you serve")
+
+    def secret_values(self) -> list[str]:
+        return []
+
+    def test_declares_name_and_credential_types(self) -> None:
+        provider = self.make_provider()
+        assert isinstance(provider, CredentialSetupProvider)
+        assert isinstance(provider.name, str) and provider.name
+        assert provider.credential_types, "a provider serves at least one credential type"
+        assert all(isinstance(name, str) and name for name in provider.credential_types)
+
+    async def test_every_step_renders_valid_blocks(self) -> None:
+        provider = self.make_provider()
+        adapter: TypeAdapter[list[SetupBlock]] = TypeAdapter(list[SetupBlock])
+        for step_id, choice in self.steps():
+            blocks = await provider.render(self.make_context(), step_id, choice)
+            # Round-trip through JSON, which is the only way blocks leave the host.
+            assert adapter.validate_json(adapter.dump_json(blocks)) == blocks, step_id
+
+    async def test_never_returns_a_secret(self) -> None:
+        provider = self.make_provider()
+        adapter: TypeAdapter[list[SetupBlock]] = TypeAdapter(list[SetupBlock])
+        for step_id, choice in self.steps():
+            dumped = adapter.dump_json(await provider.render(self.make_context(), step_id, choice))
+            for secret in self.secret_values():
+                assert secret.encode() not in dumped, f"{step_id}: a secret value was rendered"
+
+    async def test_an_unknown_step_renders_nothing(self) -> None:
+        provider = self.make_provider()
+        assert await provider.render(self.make_context(), "no-such-step", None) == []
+
+    async def test_rendering_is_repeatable(self) -> None:
+        provider = self.make_provider()
+        for step_id, choice in self.steps():
+            first = await provider.render(self.make_context(), step_id, choice)
+            assert await provider.render(self.make_context(), step_id, choice) == first, step_id
+
+
+# -- record sources (2.10.0) -----------------------------------------------------
+
+
+class RecordSourceContract:
+    """Conformance for `tamtree.record_sources`.
+
+    Override `make_source()`. Every test starts from an empty list at
+    `make_location()` and adds its rows through `append`, so the suite needs
+    nothing staged; a source over a real API overrides `make_context()` to hand
+    it a context whose HTTP is recorded, and `make_location()` to name the list
+    the recording is of.
+    """
+
+    ROWS: ClassVar[list[dict[str, Any]]] = [
+        {"Title": "Coffee", "Status": "TODO", "Order": 2},
+        {"Title": "Tea", "Status": "DONE", "Order": 1},
+        {"Title": "Cocoa", "Status": "TODO", "Order": 1},
+    ]
+
+    def make_source(self) -> RecordSource:
+        raise NotImplementedError("override make_source()")
+
+    def make_context(self) -> ExecutionContext:
+        return FakeExecutionContext()
+
+    def make_location(self) -> dict[str, Any]:
+        return {"table": "contract"}
+
+    async def _seeded(self) -> tuple[RecordSource, ExecutionContext, dict[str, Any]]:
+        source, ctx, location = self.make_source(), self.make_context(), self.make_location()
+        for row in self.ROWS:
+            await source.append(ctx, location, row)
+        return source, ctx, location
+
+    @staticmethod
+    def _todo(**extra: Any) -> RecordQuery:
+        return RecordQuery(filters=[RecordFilter(column="Status", value="TODO")], **extra)
+
+    async def test_declares_name_and_credential_types(self) -> None:
+        source = self.make_source()
+        assert isinstance(source, RecordSource)
+        assert isinstance(source.name, str) and source.name
+        assert isinstance(source.credential_types, tuple)
+
+    async def test_schema_lists_the_columns(self) -> None:
+        source, ctx, location = await self._seeded()
+        schema = await source.schema(ctx, location)
+        assert {"Title", "Status", "Order"} <= {column.name for column in schema.columns}
+        assert schema.fingerprint, "a fingerprint is how a step notices renamed columns"
+
+    async def test_find_filters_sorts_and_limits(self) -> None:
+        source, ctx, location = await self._seeded()
+        ordered = self._todo(sort=[RecordSort(column="Order")])
+        found = await source.find(ctx, location, ordered)
+        assert [r.fields["Title"] for r in found] == ["Cocoa", "Coffee"]
+        first = await source.find(ctx, location, ordered.model_copy(update={"limit": 1}))
+        assert [r.fields["Title"] for r in first] == ["Cocoa"]
+
+    async def test_no_match_is_an_empty_list_not_an_error(self) -> None:
+        source, ctx, location = await self._seeded()
+        none = RecordQuery(filters=[RecordFilter(column="Status", value="ARCHIVED")])
+        assert await source.find(ctx, location, none) == []
+
+    async def test_update_writes_only_the_named_fields(self) -> None:
+        source, ctx, location = await self._seeded()
+        (coffee,) = await source.find(ctx, location, self._todo(limit=1))
+        updated = await source.update(ctx, coffee.ref, {"Status": "DONE"})
+        assert updated.fields["Status"] == "DONE"
+        assert updated.fields["Title"] == coffee.fields["Title"]
+
+    async def test_a_stale_expectation_is_a_conflict(self) -> None:
+        """How claiming knows another run got there first."""
+        source, ctx, location = await self._seeded()
+        (record,) = await source.find(ctx, location, self._todo(limit=1))
+        await source.update(ctx, record.ref, {"Status": "In progress"})
+        with pytest.raises(RecordConflict):
+            await source.update(ctx, record.ref, {"Status": "x"}, expect={"Status": "TODO"})
+
+    async def test_the_marker_round_trips_and_stays_out_of_the_fields(self) -> None:
+        source, ctx, location = await self._seeded()
+        (record,) = await source.find(ctx, location, self._todo(limit=1))
+        claim = RecordMarker(claimed_by="run_contract", claimed_at=datetime.now(UTC))
+        marked = await source.update(ctx, record.ref, {}, marker=claim)
+        assert marked.marker.id, "a marked record always has an id"
+        held = await source.find(ctx, location, RecordQuery(claimed_by="run_contract"))
+        assert [r.fields["Title"] for r in held] == [record.fields["Title"]]
+        assert set(held[0].fields) <= {"Title", "Status", "Order"}
+
+    async def test_a_marked_record_is_found_again_by_its_ref(self) -> None:
+        source, ctx, location = await self._seeded()
+        (record,) = await source.find(ctx, location, self._todo(limit=1))
+        await source.update(ctx, record.ref, {}, marker=RecordMarker(claimed_by="run_a"))
+        (held,) = await source.find(ctx, location, RecordQuery(claimed_by="run_a"))
+        assert held.ref.id == held.marker.id
+        again = await source.update(ctx, held.ref, {"Status": "DONE"})
+        assert again.fields["Title"] == record.fields["Title"]
+
+    async def test_a_key_column_identifies_the_record(self) -> None:
+        source, ctx, location = await self._seeded()
+        (tea,) = await source.find(
+            ctx,
+            location,
+            RecordQuery(filters=[RecordFilter(column="Title", value="Tea")]),
+            key_column="Title",
+        )
+        assert (tea.ref.key_column, tea.ref.id) == ("Title", "Tea")
+        assert (await source.update(ctx, tea.ref, {"Order": 9})).fields["Title"] == "Tea"
+
+    async def test_a_ref_to_nothing_is_not_found(self) -> None:
+        source, ctx, location = await self._seeded()
+        missing = RecordRef(source=source.name, location=location, id="nope", key_column="Title")
+        with pytest.raises(RecordNotFound):
+            await source.update(ctx, missing, {"Status": "DONE"})
+
+
+# -- knowledge providers (2.14.0) ------------------------------------------------
+
+
+class KnowledgeProviderContract:
+    """Conformance for `tamtree.knowledge_providers`.
+
+    Override `make_provider()`. Every test seeds its documents through `seed()`,
+    which defaults to `ingest` and so works for any provider declaring it. A
+    provider that owns its own ingestion (a managed service that syncs from S3)
+    overrides `seed()` to point at a recorded corpus instead, and
+    `make_kb()` to name it.
+
+    The isolation test is the one that matters most: it seeds `ws_a` and searches
+    `ws_b` for the same `kb_id`, and anything but an empty result fails.
+    """
+
+    DOCS: ClassVar[dict[str, str]] = {
+        "tea": "green tea brewing guide: steep at eighty degrees",
+        "coffee": "black coffee roasting notes for a dark espresso",
+        "cocoa": "cocoa from bean to bar, and why tea is not involved",
+    }
+
+    def make_provider(self) -> KnowledgeProvider:
+        raise NotImplementedError("override make_provider()")
+
+    def make_kb(self) -> str:
+        return "kb_contract"
+
+    async def seed(
+        self, provider: KnowledgeProvider, workspace_id: str, kb_id: str, docs: dict[str, str]
+    ) -> None:
+        if not isinstance(provider, Ingestable):
+            raise NotImplementedError(
+                "this provider does not ingest; override seed() to stage its corpus"
+            )
+        outcomes = await provider.ingest(
+            workspace_id,
+            kb_id,
+            [
+                IngestDocument(
+                    document_id=doc_id, title=doc_id, mime_type="text/plain", content=text.encode()
+                )
+                for doc_id, text in docs.items()
+            ],
+        )
+        assert [o.error for o in outcomes if o.error] == []
+
+    async def _seeded(self) -> tuple[KnowledgeProvider, str]:
+        provider, kb = self.make_provider(), self.make_kb()
+        await self.seed(provider, "ws_a", kb, self.DOCS)
+        return provider, kb
+
+    async def test_declares_name_and_capabilities(self) -> None:
+        provider = self.make_provider()
+        assert isinstance(provider, KnowledgeProvider)
+        assert isinstance(provider.name, str) and provider.name
+        assert isinstance(provider.capabilities, ProviderCapabilities)
+
+    async def test_declared_capabilities_match_the_implemented_protocols(self) -> None:
+        """A capability Studio offers must be one the provider can perform."""
+        provider = self.make_provider()
+        assert provider.capabilities.ingest == isinstance(provider, Ingestable)
+        assert provider.capabilities.sync == isinstance(provider, Syncable)
+
+    async def test_search_finds_a_seeded_document(self) -> None:
+        provider, kb = await self._seeded()
+        payload = await provider.search(
+            RetrievalRequest(workspace_id="ws_a", kb_id=kb, query="espresso roasting", k=3)
+        )
+        assert payload.chunks and payload.chunks[0].document_id == "coffee"
+        assert payload.chunks[0].text, "a hit carries its text; the run record shows it"
+
+    async def test_search_returns_at_most_k(self) -> None:
+        provider, kb = await self._seeded()
+        payload = await provider.search(
+            RetrievalRequest(workspace_id="ws_a", kb_id=kb, query="tea coffee cocoa", k=1)
+        )
+        assert len(payload.chunks) <= 1
+
+    async def test_chunk_ids_are_the_chunks_in_order(self) -> None:
+        """The groundedness judge and the run record both read `chunk_ids`."""
+        provider, kb = await self._seeded()
+        payload = await provider.search(
+            RetrievalRequest(workspace_id="ws_a", kb_id=kb, query="tea", k=3)
+        )
+        assert payload.chunk_ids == [chunk.id for chunk in payload.chunks]
+
+    async def test_an_empty_kb_is_an_empty_result_not_an_error(self) -> None:
+        provider = self.make_provider()
+        payload = await provider.search(
+            RetrievalRequest(workspace_id="ws_a", kb_id="kb_empty", query="tea", k=3)
+        )
+        assert payload.chunks == [] and payload.chunk_ids == []
+
+    async def test_tenant_isolation_is_unbypassable(self) -> None:
+        provider, kb = await self._seeded()
+        payload = await provider.search(
+            RetrievalRequest(workspace_id="ws_b", kb_id=kb, query="green tea", k=3)
+        )
+        assert payload.chunks == []
+
+    async def test_delete_removes_a_document(self) -> None:
+        provider, kb = await self._seeded()
+        if not isinstance(provider, Deletable):
+            pytest.skip("provider does not implement Deletable")
+        await provider.delete("ws_a", kb, ["coffee"])
+        payload = await provider.search(
+            RetrievalRequest(workspace_id="ws_a", kb_id=kb, query="espresso roasting", k=3)
+        )
+        assert all(chunk.document_id != "coffee" for chunk in payload.chunks)
+
+    async def test_health_reports_without_searching(self) -> None:
+        provider = self.make_provider()
+        if not isinstance(provider, HealthCheckable):
+            pytest.skip("provider does not implement HealthCheckable")
+        assert isinstance(await provider.health(), ProviderHealth)
+
+
+# -- Ingest and query stages (2.14.0) ---------------------------------------
+
+
+class DocumentParserContract:
+    """Conformance for `tamtree.document_parsers`. Override `make_parser()`, and
+    `sample()` with a document in one of the mime types the parser declares."""
+
+    def make_parser(self) -> DocumentParser:
+        raise NotImplementedError("override make_parser()")
+
+    def make_context(self) -> PipelineContext:
+        return FakePipelineContext()
+
+    def sample(self) -> tuple[bytes, str, str]:
+        """`(data, mime_type, filename)` with at least one sentence of text."""
+        return b"A first paragraph of text.\n\nA second one.", "text/plain", "sample.txt"
+
+    async def test_declares_name_and_mime_types(self) -> None:
+        parser = self.make_parser()
+        assert isinstance(parser, DocumentParser)
+        assert isinstance(parser.name, str) and parser.name
+        assert parser.mime_types and all("/" in mime for mime in parser.mime_types)
+
+    async def test_parses_its_sample_into_blocks_with_text(self) -> None:
+        data, mime, filename = self.sample()
+        blocks = await self.make_parser().parse(data, mime, filename, self.make_context())
+        assert blocks and all(isinstance(block, Block) for block in blocks)
+        assert any(block.text.strip() for block in blocks)
+
+    async def test_an_empty_document_is_no_blocks_not_an_error(self) -> None:
+        _data, mime, filename = self.sample()
+        assert await self.make_parser().parse(b"", mime, filename, self.make_context()) == []
+
+
+class ChunkerContract:
+    """Conformance for `tamtree.chunkers`. Override `make_chunker()`."""
+
+    BLOCKS: ClassVar[list[Block]] = [
+        Block(text="Introduction", kind="heading", headings_path=["Guide"]),
+        Block(
+            text=" ".join(f"Sentence number {i} explains a detail." for i in range(60)),
+            headings_path=["Guide", "Details"],
+        ),
+    ]
+
+    def make_chunker(self) -> Chunker:
+        raise NotImplementedError("override make_chunker()")
+
+    def make_config(self) -> ChunkerConfig:
+        return ChunkerConfig(target_tokens=120, overlap_pct=10, mime_type="text/markdown")
+
+    async def test_declares_a_name(self) -> None:
+        chunker = self.make_chunker()
+        assert isinstance(chunker, Chunker)
+        assert isinstance(chunker.name, str) and chunker.name
+
+    async def test_chunks_blocks_into_drafts_that_cover_the_text(self) -> None:
+        drafts = await self.make_chunker().chunk(list(self.BLOCKS), self.make_config())
+        assert drafts and all(isinstance(draft, ChunkDraft) for draft in drafts)
+        assert all(draft.text.strip() for draft in drafts)
+        joined = " ".join(draft.text for draft in drafts)
+        assert "Sentence number 0" in joined and "Sentence number 59" in joined
+
+    async def test_no_blocks_is_no_chunks(self) -> None:
+        assert await self.make_chunker().chunk([], self.make_config()) == []
+
+
+class ChunkEnricherContract:
+    """Conformance for `tamtree.chunk_enrichers`. Override `make_enricher()`,
+    and `params()` if it needs any to do something."""
+
+    CHUNKS: ClassVar[list[ChunkDraft]] = [
+        ChunkDraft(text="The refund window is 30 days.", metadata={"page": 1}),
+        ChunkDraft(text="Contact support@example.com for help.", metadata={"page": 2}),
+    ]
+
+    def make_enricher(self) -> ChunkEnricher:
+        raise NotImplementedError("override make_enricher()")
+
+    def make_context(self) -> PipelineContext:
+        return FakePipelineContext()
+
+    def params(self) -> dict[str, Any]:
+        return {}
+
+    def document(self) -> DocumentInfo:
+        return DocumentInfo(document_id="doc1", title="Policy", uri="policy.md")
+
+    async def _enriched(self) -> list[ChunkDraft]:
+        return await self.make_enricher().enrich(
+            self.document(), list(self.CHUNKS), self.make_context(), self.params()
+        )
+
+    async def test_declares_a_name(self) -> None:
+        enricher = self.make_enricher()
+        assert isinstance(enricher, ChunkEnricher)
+        assert isinstance(enricher.name, str) and enricher.name
+
+    async def test_every_chunk_that_came_in_comes_out_in_order(self) -> None:
+        """Synthetic chunks may be added; the source chunks are never dropped
+        or reordered — they are what the document says."""
+        out = await self._enriched()
+        assert all(isinstance(draft, ChunkDraft) for draft in out)
+        sources = [draft for draft in out if not draft.is_synthetic]
+        assert len(sources) == len(self.CHUNKS)
+        assert [d.metadata.get("page") for d in sources] == [1, 2]
+
+    async def test_the_input_is_not_mutated(self) -> None:
+        before = list(self.CHUNKS)
+        chunks = list(self.CHUNKS)
+        await self.make_enricher().enrich(
+            self.document(), chunks, self.make_context(), self.params()
+        )
+        assert chunks == before
+
+
+class QueryTransformContract:
+    """Conformance for `tamtree.query_transforms`. Override `make_transform()`."""
+
+    def make_transform(self) -> QueryTransform:
+        raise NotImplementedError("override make_transform()")
+
+    def make_context(self) -> PipelineContext:
+        return FakePipelineContext()
+
+    def params(self) -> dict[str, Any]:
+        return {}
+
+    async def test_declares_a_name(self) -> None:
+        transform = self.make_transform()
+        assert isinstance(transform, QueryTransform)
+        assert isinstance(transform.name, str) and transform.name
+
+    async def test_returns_at_least_one_query_to_run(self) -> None:
+        variants = await self.make_transform().transform(
+            "what is the refund window?", [], self.make_context(), self.params()
+        )
+        assert variants and all(isinstance(v, QueryVariant) for v in variants)
+        assert all(v.text.strip() for v in variants)
+        assert all(v.weight > 0 for v in variants)

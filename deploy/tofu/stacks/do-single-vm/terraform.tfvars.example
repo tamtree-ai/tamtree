@@ -1,0 +1,50 @@
+# Copy to terraform.tfvars and fill in. `.gitignore` keeps *.tfvars out of the
+# repo; this example is the exception and must never gain a real value.
+#
+# The API token is not a variable here on purpose — export it:
+#
+#   export DIGITALOCEAN_TOKEN=...
+
+domain      = "tamtree.example.com"
+acme_email  = "ops@example.com"
+tamtree_ref = "v0.1.0"
+
+ssh_authorized_keys = [
+  "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI... you@example.com",
+]
+
+# Narrow to your own address if you have a static one.
+# ssh_allowed_cidr = "203.0.113.4/32"
+
+# The managed database and Spaces bucket both follow this region. A mismatch
+# sends database traffic over the public internet and onto the bill.
+region = "fra1"
+
+# s-4vcpu-8gb = the `team` band in https://docs.tamtree.io/self-hosting/size-and-cost/sizing/.
+# s-2vcpu-4gb = `hobby`, and tight against a ~1.1 GiB idle.
+droplet_size = "s-4vcpu-8gb"
+
+# Run a published image rather than building on the droplet.
+# tamtree_image = "ghcr.io/tamtree-ai/tamtree:v0.1.0"
+
+# -- Managed Postgres ---------------------------------------------------------
+# Moves the app AND Temporal's two databases onto a managed cluster, and drops
+# the bundled Postgres container out of the stack entirely. Costs more; makes
+# the database DigitalOcean's problem to keep alive.
+#
+# use_managed_pg     = true
+# managed_pg_size    = "db-s-1vcpu-2gb"
+# managed_pg_version = "16"
+
+# -- Backups ------------------------------------------------------------------
+# Spaces as the restic target. The keys are NOT the API token — create them
+# under API → Spaces Keys.
+#
+# use_spaces_backup  = true
+# spaces_bucket_name = "my-tamtree-backups"   # globally unique
+# spaces_access_key  = "..."
+# spaces_secret_key  = "..."
+#
+# Or any other restic target:
+# restic_repository = "b2:my-bucket:tamtree"
+# restic_env = { B2_ACCOUNT_ID = "...", B2_ACCOUNT_KEY = "..." }

@@ -1,0 +1,9 @@
+{
+  "expect_errors": [{"contains": "unknown node 'ghost'"}],
+  "definition": {
+    "flow_type": "pipeline",
+    "nodes": [{"id": "trigger", "type": "test.trigger", "position": [0, 0]}],
+    "connections": [{"from_node": "trigger", "to_node": "ghost"}],
+    "nodes_in_order": ["trigger"]
+  }
+}

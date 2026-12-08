@@ -1,0 +1,51 @@
+[project]
+name = "tamtree-ai"
+version = "0.1.0.dev0"
+description = "Tamtree AI layer: LiteLLM adapter, agent harness, skills, personas, memory, RAG, MCP"
+requires-python = ">=3.12"
+license = "FSL-1.1-ALv2"
+dependencies = [
+    "tamtree-kernel",
+    "litellm",
+    "langchain-core",
+    "jsonschema>=4.23",
+    "deepagents>=0.6.12",
+    "langgraph>=1.2.8",
+    "langgraph-checkpoint-postgres>=3.1.0",
+    "psycopg[binary]>=3.3.4",
+    "mcp>=1.30.0,<2",
+    "httpx>=0.28.1",
+    # Composer's static gate on generated code-node bodies: pure Python,
+    # importable, zero config. Chosen over ruff, which would mean shipping a
+    # binary in the worker image for one lint call.
+    "pyflakes>=3.2",
+    "tamtree-nodes",
+]
+
+[project.entry-points."tamtree.nodes"]
+ai = "tamtree_ai.nodes:AI_NODES"
+
+# Both re-rankers reach their provider through LiteLLM, and a
+# gateway is not a vendor — the same posture `embed_texts` and the chat path
+# already take, so they stay in `packages/ai` rather than under `plugins/`.
+[project.entry-points."tamtree.rerankers"]
+ai = "tamtree_ai.rerankers:RERANKERS"
+
+# Condense, multi_query, decompose and hyde — each one chat
+# call through the pipeline context, so the platform resolves and ledgers it.
+[project.entry-points."tamtree.query_transforms"]
+ai = "tamtree_ai.query_transforms:QUERY_TRANSFORMS"
+# Tavily, the first-party provider behind the built-in `web_search`.
+[project.entry-points."tamtree.search_providers"]
+ai = "tamtree_ai.search_providers:SEARCH_PROVIDERS"
+
+[tool.uv.sources]
+tamtree-kernel = { workspace = true }
+tamtree-nodes = { workspace = true }
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["tamtree_ai"]

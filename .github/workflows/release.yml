@@ -1,0 +1,137 @@
+name: release
+
+# Release automation: on a `v*.*.*` tag, publish the production image and
+# the Helm chart to GHCR and cut a GitHub Release from CHANGELOG.md. GHCR auth
+# uses the built-in GITHUB_TOKEN — no external registry credentials are needed.
+# `workflow_dispatch` runs a build-only dry run (nothing is pushed or released).
+#
+# To cut a release, follow RELEASING.md (bump the version, update the changelog,
+# then push the tag) — pushing the tag is what triggers this workflow.
+
+on:
+  push:
+    tags: ["v*.*.*", "!v*.*.*-*"]
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Ref to build for a dry run (branch/tag/sha)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write # create the GitHub Release
+  packages: write # push the image + chart to GHCR
+
+env:
+  REGISTRY: ghcr.io
+
+jobs:
+  release:
+    name: publish image + chart, cut release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # full history for the changelog compare link
+          ref: ${{ github.event.inputs.ref || github.ref }}
+
+      - uses: astral-sh/setup-uv@v6
+
+      - name: Resolve the release version
+        id: version
+        run: |
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            version="${GITHUB_REF_NAME#v}"
+            echo "is_release=true" >> "$GITHUB_OUTPUT"
+          else
+            # Dry run: derive the version from the tree (no tag to match).
+            version="$(uv run python -c 'import tomllib,pathlib,re; v=tomllib.loads(pathlib.Path("pyproject.toml").read_text())["project"]["version"]; print(re.sub(r"[.-]?(dev|rc|a|b|alpha|beta|post)\d*$","",v))')"
+            echo "is_release=false" >> "$GITHUB_OUTPUT"
+          fi
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+          echo "Release version: ${version}"
+
+      - name: Check version agreement (pyproject / chart / changelog / tag)
+        run: |
+          if [ "${{ steps.version.outputs.is_release }}" = "true" ]; then
+            uv run python scripts/check_release_version.py --tag "${GITHUB_REF_NAME}"
+          else
+            uv run python scripts/check_release_version.py
+          fi
+
+      # binfmt for the non-native arch. The runner is amd64, so arm64 layers
+      # that actually execute (uv sync, the Deno download, apt) run emulated.
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        if: steps.version.outputs.is_release == 'true'
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Lowercase the image repository
+        id: repo
+        run: echo "image=${REGISTRY}/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+
+      - name: Build (and, on a tag, push) the production image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/docker/Dockerfile
+          # Multi-arch since: the managed-Kubernetes stacks default to
+          # arm64 nodes (Graviton / Tau) because they are ~20% cheaper for the
+          # same memory, and memory is what sizes this product. An amd64-only
+          # image would make that default silently unschedulable.
+          #
+          # arm64 is a supported target, not a hopeful one — the Dockerfile
+          # carries a checksum for Deno's aarch64 build (TARGETARCH above), and
+          # every native wheel in the lock resolves for it.
+          platforms: linux/amd64,linux/arm64
+          # Dry run: build only. Tag: push :<version> and :latest.
+          # `load` is not an option here — the local image store cannot hold a
+          # multi-platform manifest, and no later step consumes the image
+          # anyway. A dry run's job is to prove BOTH arches build, and dropping
+          # `load` is what lets it do that.
+          push: ${{ steps.version.outputs.is_release == 'true' }}
+          tags: |
+            ${{ steps.repo.outputs.image }}:${{ steps.version.outputs.version }}
+            ${{ steps.repo.outputs.image }}:latest
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Package the Helm chart
+        run: |
+          helm package deploy/helm/tamtree --destination /tmp/chart
+          ls -l /tmp/chart
+
+      - name: Push the Helm chart to GHCR (OCI)
+        if: steps.version.outputs.is_release == 'true'
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | \
+            helm registry login "${REGISTRY}" -u "${{ github.actor }}" --password-stdin
+          helm push "/tmp/chart/tamtree-${{ steps.version.outputs.version }}.tgz" \
+            "oci://${REGISTRY}/${GITHUB_REPOSITORY,,}/charts"
+
+      - name: Extract the changelog section for this version
+        id: notes
+        run: |
+          version="${{ steps.version.outputs.version }}"
+          awk -v v="$version" '
+            $0 ~ "^## \\[" v "\\]" {grab=1; next}
+            grab && /^## \[/ {exit}
+            grab {print}
+          ' CHANGELOG.md > /tmp/release-notes.md
+          echo "Release notes:"; cat /tmp/release-notes.md
+
+      - name: Create the GitHub Release
+        if: steps.version.outputs.is_release == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" \
+            --title "${GITHUB_REF_NAME}" \
+            --notes-file /tmp/release-notes.md \
+            "/tmp/chart/tamtree-${{ steps.version.outputs.version }}.tgz"

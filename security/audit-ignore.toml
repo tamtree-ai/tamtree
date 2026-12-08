@@ -1,0 +1,51 @@
+# Accepted dependency advisories for `make deps-audit` (scripts/deps_audit.py).
+#
+# Every entry needs a `reason` (why it cannot reach us, or why we cannot bump
+# yet) and an `expires` date. An expired entry FAILS the gate: acceptance is a
+# decision to re-make, not a permanent silence. Keep expiries <= 90 days out.
+#
+#   package  — PyPI or npm name
+#   version  — optional; pins the acceptance to the locked version, so a bump
+#              is judged afresh instead of inheriting this reasoning
+#   ids      — advisory ids (PYSEC/CVE/GHSA; aliases match too), or ["*"]
+#              for every advisory on that version
+#
+# Added 2026-11-18 with the dependency gate. Reachability
+# was checked by reading the code at fix/sec-sweep-2026-11.
+
+[[python]]
+package = "pillow"
+version = "12.3.0"
+ids = ["*"]
+reason = """Only dependent is fastembed 0.8.0 (tamtree-embeddings-fastembed), which caps \
+pillow<13 and is used for TEXT embeddings only; no Tamtree code imports PIL, so no \
+uploaded image reaches Pillow. Bump when a fastembed release allows pillow>=13."""
+expires = 2027-02-16
+
+[[python]]
+package = "filelock"
+version = "3.29.5"
+ids = ["*"]
+reason = """Only dependent is huggingface-hub (fastembed/tokenizers model cache). Every \
+advisory needs a local attacker able to create files in the lock directory or is \
+Windows-only; containers run one user. The fix is a major bump (4.x) of an optional \
+plugin's transitive dependency, deferred rather than taken blind."""
+expires = 2027-02-16
+
+[[python]]
+package = "litellm"
+version = "1.91.0"
+ids = ["PYSEC-2026-4066", "CVE-2026-114612", "GHSA-g5ff-637f-6q2m"]
+reason = """All three are in the LiteLLM PROXY server (request-body credential redirect, \
+internal_user->proxy_admin, /utils/transform_request file read). Tamtree imports the \
+library only and never runs the proxy. The fix is 1.100.4, nine minors ahead."""
+expires = 2027-02-16
+
+[[python]]
+package = "opentelemetry-api"
+version = "1.43.0"
+ids = ["CVE-2026-114603", "CVE-2026-126360"]
+reason = """ReDoS in parsing INBOUND tracestate/traceparent headers. Tamtree never \
+extracts inbound trace context (no propagator extract() anywhere), so no request header \
+reaches the parser. Bumping needs the whole opentelemetry-* family to move together."""
+expires = 2027-02-16

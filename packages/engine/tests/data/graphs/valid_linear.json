@@ -1,0 +1,16 @@
+{
+  "expect": "valid",
+  "definition": {
+    "flow_type": "pipeline",
+    "nodes": [
+      {"id": "trigger", "type": "test.trigger", "position": [0, 0]},
+      {"id": "set", "type": "test.set", "params": {"value": "{{ $json['x'] }}"}, "position": [220, 0]},
+      {"id": "notify", "type": "test.slack", "params": {"channel": "#alerts"}, "position": [440, 0], "credentials": {"slack_api": "notifications"}}
+    ],
+    "connections": [
+      {"from_node": "trigger", "to_node": "set"},
+      {"from_node": "set", "to_node": "notify"}
+    ],
+    "nodes_in_order": ["trigger", "set", "notify"]
+  }
+}

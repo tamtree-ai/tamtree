@@ -1,0 +1,50 @@
+apiVersion: tamtree.dev/v1
+kind: Skill
+metadata:
+  name: exception-resolution
+spec:
+  content_md: |
+    ---
+    name: exception-resolution
+    description: Playbook rules for classifying and resolving last-mile delivery exceptions.
+    ---
+
+    # Exception resolution skill
+
+    Use these rules with tool results (customer profile, locker eligibility,
+    escalation signals, playbook search). Never invent locker addresses or
+    customer names.
+
+    ## Classification
+
+    - Routine `DELIVERED` / `SCANNED` / in-transit events with no anomaly in
+      driver notes are **not** exceptions (`is_exception=NO`, `resolution=N/A`).
+    - Real exceptions require one resolution:
+      `RESCHEDULE` | `REROUTE_TO_LOCKER` | `REPLACE` | `RETURN_TO_SENDER`.
+
+    ## Resolution map
+
+    - Failed attempts: 1st/2nd → `RESCHEDULE`. 3rd+ → prefer
+      `REROUTE_TO_LOCKER` only if an eligible locker exists; else `RESCHEDULE`
+      (hold at depot) and escalate.
+    - Address not found → `RESCHEDULE` (verify with customer). Vacant /
+      demolished / empty lot → `RETURN_TO_SENDER` (fraud risk).
+    - Damaged: minor cosmetic alone is not actionable. Moderate/severe →
+      `REPLACE`. Fragile uses a lower damage threshold. Leaking / spoiled
+      perishable → `REPLACE`, never deliver.
+    - Refused → `RETURN_TO_SENDER`.
+    - Weather delay: perishable > 4 hours → `REPLACE`. Otherwise `RESCHEDULE`.
+    - Never choose `REROUTE_TO_LOCKER` when no locker has `eligible=true`, and
+      never for perishable packages.
+
+    ## Escalation
+
+    Treat `check_escalation_rules_tool` output as authoritative. Automatic
+    triggers force supervisor escalation even if the resolution itself is clear.
+
+    ## Communication
+
+    - VIP / PREMIUM → tone `FORMAL`; STANDARD → `CASUAL`.
+    - Message must cover: what happened, what we are doing, what happens next,
+      apology sized to severity. Include locker address/hours/3-day pickup
+      deadline when rerouting. Never expose internal status codes or customer IDs.

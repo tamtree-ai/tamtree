@@ -1,0 +1,145 @@
+{{- if .Values.minio.enabled -}}
+{{- /* Demo/kind-smoke MinIO — the bundled S3 object store (the chosen out-of-box
+   default). Single replica, one PVC. A post-install hook creates the bucket.
+   PRODUCTION: set minio.enabled=false and point config.objectStore at real
+   S3/GCS/R2 (+ credentials via existingSecret). */ -}}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "tamtree.fullname" . }}-minio
+  labels:
+    {{- include "tamtree.labels" . | nindent 4 }}
+    app.kubernetes.io/component: minio
+spec:
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      storage: {{ .Values.minio.storage }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "tamtree.fullname" . }}-minio
+  labels:
+    {{- include "tamtree.labels" . | nindent 4 }}
+    app.kubernetes.io/component: minio
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "tamtree.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: minio
+  template:
+    metadata:
+      labels:
+        {{- include "tamtree.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: minio
+    spec:
+      containers:
+        - name: minio
+          image: {{ .Values.minio.image }}
+          args: ["server", "/data", "--console-address", ":9001"]
+          env:
+            # Read from the Secret rather than rendered inline, so the root
+            # credential is not sitting in plaintext in the Deployment manifest
+            # (and therefore in `kubectl get deploy -o yaml` and the release).
+            - name: MINIO_ROOT_USER
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "tamtree.secretName" . }}
+                  key: AWS_ACCESS_KEY_ID
+            - name: MINIO_ROOT_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "tamtree.secretName" . }}
+                  key: AWS_SECRET_ACCESS_KEY
+          ports:
+            - name: s3
+              containerPort: 9000
+            - name: console
+              containerPort: 9001
+          readinessProbe:
+            httpGet:
+              path: /minio/health/ready
+              port: s3
+            initialDelaySeconds: 5
+            periodSeconds: 5
+          resources:
+            {{- toYaml .Values.minio.resources | nindent 12 }}
+          volumeMounts:
+            - name: data
+              mountPath: /data
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ include "tamtree.fullname" . }}-minio
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "tamtree.fullname" . }}-minio
+  labels:
+    {{- include "tamtree.labels" . | nindent 4 }}
+    app.kubernetes.io/component: minio
+spec:
+  selector:
+    {{- include "tamtree.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: minio
+  ports:
+    - name: s3
+      port: 9000
+      targetPort: s3
+    - name: console
+      port: 9001
+      targetPort: console
+---
+# Create the object-store bucket once MinIO is up (idempotent).
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "tamtree.fullname" . }}-minio-bucket
+  labels:
+    {{- include "tamtree.labels" . | nindent 4 }}
+    app.kubernetes.io/component: minio-bucket
+  annotations:
+    "helm.sh/hook": post-install,post-upgrade
+    "helm.sh/hook-weight": "-1"
+    "helm.sh/hook-delete-policy": before-hook-creation
+spec:
+  backoffLimit: 6
+  ttlSecondsAfterFinished: 300
+  template:
+    metadata:
+      labels:
+        {{- include "tamtree.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: minio-bucket
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: mc
+          image: {{ .Values.minio.clientImage }}
+          env:
+            # From the Secret, not the command line: an argv is visible in
+            # `kubectl describe job` and in the process table of the node.
+            - name: MC_USER
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "tamtree.secretName" . }}
+                  key: AWS_ACCESS_KEY_ID
+            - name: MC_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "tamtree.secretName" . }}
+                  key: AWS_SECRET_ACCESS_KEY
+          command:
+            - sh
+            - -c
+            - |
+              until mc alias set tt http://{{ include "tamtree.fullname" . }}-minio:9000 \
+                "$MC_USER" "$MC_PASSWORD" >/dev/null 2>&1; do
+                echo "waiting for minio..."; sleep 2;
+              done
+              mc mb --ignore-existing tt/{{ .Values.config.objectStore.bucket }}
+{{- end -}}

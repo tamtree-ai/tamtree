@@ -1,0 +1,31 @@
+[plugin]
+name = "tamtree-social-publish"
+version = "0.1.0"
+# Both families this distribution contributes to. An undeclared kind is a boot
+# refusal, not a silent skip.
+kinds = ["node", "credential_type"]
+license = "Apache-2.0"
+publisher = "tamtree"
+
+[capabilities]
+# `network` for the platform APIs, `secrets` for the credentials the nodes
+# resolve.
+permissions = ["network", "secrets"]
+# Fixed vendor hosts, unlike an S3-compatible connector whose endpoint is the
+# user's to choose. Extended per platform as each one lands (YouTube first).
+egress_allowlist = [
+    "www.googleapis.com",
+    "youtube.googleapis.com",
+    "oauth2.googleapis.com",
+    "graph.facebook.com",
+    "rupload.facebook.com",
+    "open.tiktokapis.com",
+    "open-upload.tiktokapis.com",
+]
+
+[contracts]
+sdk = "^2.5"
+
+[entry_points]
+"tamtree.nodes" = "tamtree_social_publish:NODES"
+"tamtree.credential_types" = "tamtree_social_publish:YOUTUBE_CREDENTIAL_TYPE"

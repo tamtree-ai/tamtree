@@ -1,0 +1,136 @@
+# Scale overlay (`scale` profile). Splits `tamtree all` into one container
+# per role — the same shape as the Helm six-Deployment layout, so each
+# role scales and deploys on its own. Single Docker host: all roles share the
+# `objects` named volume, so file:// stays a valid object store. (Cross-*host*
+# scale needs an S3 object-store backend + the file://-multi-node boot refusal,
+# Not yet implemented; that is the Helm/ path.)
+#
+#   docker compose -f docker-compose.yml -f docker-compose.scale.yml up -d
+#   docker compose -f docker-compose.yml -f docker-compose.scale.yml \
+#       up -d --scale worker-runs=3          # scale one role independently
+#
+# The base `postgres`/`redis`/`temporal`/`migrate`/`temporal-namespaces` come
+# from docker-compose.yml unchanged; only the app tier is redefined here.
+
+name: tamtree
+
+# Identical to docker-compose.yml's x-app-env — Compose anchors are per-file,
+# so it is repeated here; keep the two in sync (same infra service names).
+x-app-env: &app-env
+  TAMTREE_ENV: ${TAMTREE_ENV:-prod}
+  # Owner (migrations/bootstrap/provision-roles) + non-owner runtime roles
+  # (api→tamtree_app, worker→tamtree_engine) so RLS enforces.
+  TAMTREE_DATABASE_URL: postgresql+asyncpg://tamtree:${POSTGRES_PASSWORD:-tamtree}@postgres:5432/tamtree
+  TAMTREE_DATABASE_URL_RUNTIME: postgresql+asyncpg://tamtree_app:${TAMTREE_APP_DB_PASSWORD:-tamtree_app}@postgres:5432/tamtree
+  TAMTREE_ENGINE_DATABASE_URL: postgresql+asyncpg://tamtree_engine:${TAMTREE_ENGINE_DB_PASSWORD:-tamtree_engine}@postgres:5432/tamtree
+  # The ai-worker thread pool connects as tamtree_threads (owns the
+  # `threads` schema; reachable by no other role).
+  TAMTREE_THREADS_DATABASE_URL: postgresql+asyncpg://tamtree_threads:${TAMTREE_THREADS_DB_PASSWORD:-tamtree_threads}@postgres:5432/tamtree
+  TAMTREE_REDIS_URL: redis://redis:6379/0
+  TAMTREE_TEMPORAL_ADDRESS: temporal:7233
+  TAMTREE_TEMPORAL_NAMESPACE_RUNS: tamtree-runs
+  TAMTREE_TEMPORAL_NAMESPACE_SYSTEM: tamtree-system
+  TAMTREE_OBJECT_STORE: file:///data/objects
+  # OpenRouter attribution — see the base file's anchor for why this has a
+  # default rather than inheriting LiteLLM's (which credits litellm.ai).
+  OR_SITE_URL: ${OR_SITE_URL:-https://tamtree.dev}
+  OR_APP_NAME: ${OR_APP_NAME:-Tamtree}
+  TAMTREE_PUBLIC_URL: ${TAMTREE_PUBLIC_URL:-http://localhost:8000}
+  TAMTREE_ROOT_KEY: ${TAMTREE_ROOT_KEY:?set TAMTREE_ROOT_KEY in deploy/docker/.env (see .env.example)}
+  TAMTREE_JWT_SECRET: ${TAMTREE_JWT_SECRET:?set TAMTREE_JWT_SECRET in deploy/docker/.env (see .env.example)}
+  TAMTREE_EGRESS_BLOCK_PRIVATE: ${TAMTREE_EGRESS_BLOCK_PRIVATE:-true}
+  # Every role that can run code reaches the base file's `code-exec` service.
+  TAMTREE_CODE_EXECUTOR_URL: ${TAMTREE_CODE_EXECUTOR_URL-code-exec:50061}
+  TAMTREE_PKG_CACHE: ${TAMTREE_PKG_CACHE:-/var/lib/tamtree/packages}
+
+x-app-build: &app-build
+  build:
+    context: ../..
+    dockerfile: deploy/docker/Dockerfile
+  image: ${TAMTREE_IMAGE:-tamtree:local}
+
+# Every role waits on the same infra + one-shot init jobs from the base file.
+x-app-deps: &app-deps
+  postgres:
+    condition: service_healthy
+  redis:
+    condition: service_healthy
+  temporal:
+    condition: service_healthy
+  temporal-namespaces:
+    condition: service_completed_successfully
+  migrate:
+    condition: service_completed_successfully
+  provision-roles:
+    condition: service_completed_successfully
+
+services:
+  # Turn the all-in-one off: move it into a profile that is never enabled.
+  tamtree:
+    profiles: ["_scale-disabled"]
+
+  api:
+    <<: *app-build
+    # No schema-owner URL in a process that
+    # takes traffic from the internet; it runs on TAMTREE_DATABASE_URL_RUNTIME.
+    environment:
+      <<: *app-env
+      TAMTREE_DATABASE_URL: ""
+    command: ["api", "--host", "0.0.0.0", "--port", "8000"]
+    depends_on: *app-deps
+    ports:
+      - "8000:8000"
+    networks: [default, code-exec]
+    volumes:
+      - objects:/data/objects
+      - pkgcache:/var/lib/tamtree/packages
+    healthcheck:
+      test:
+        ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8000/api/health',timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      start_period: 20s
+      retries: 3
+
+  webhook:
+    <<: *app-build
+    # No schema-owner URL in a process that
+    # takes traffic from the internet; it runs on TAMTREE_DATABASE_URL_RUNTIME.
+    environment:
+      <<: *app-env
+      TAMTREE_DATABASE_URL: ""
+    command: ["webhook", "--host", "0.0.0.0", "--port", "8001"]
+    depends_on: *app-deps
+    ports:
+      - "8001:8001"
+    networks: [default, code-exec]
+    volumes:
+      - objects:/data/objects
+      - pkgcache:/var/lib/tamtree/packages
+
+  # orchestrator + engine-workers + ai-workers (runs namespace, all queues).
+  worker-runs:
+    <<: *app-build
+    environment: *app-env
+    command: ["worker", "--queues", "tq-default,tq-crew,tq-heavy,tq-io,tq-tool"]
+    depends_on: *app-deps
+    networks: [default, code-exec]
+    volumes:
+      - objects:/data/objects
+      - pkgcache:/var/lib/tamtree/packages
+
+  # batch-workers (tamtree-system namespace: KB ingest, eval fan-out, scans,
+  # online-eval schedule, retention purge).
+  worker-system:
+    <<: *app-build
+    environment: *app-env
+    command: ["worker", "--queues", "tq-default,tq-crew,tq-heavy,tq-io,tq-tool", "--namespace", "tamtree-system"]
+    depends_on: *app-deps
+    networks: [default, code-exec]
+    volumes:
+      - objects:/data/objects
+      - pkgcache:/var/lib/tamtree/packages
+
+volumes:
+  objects:
+  pkgcache:

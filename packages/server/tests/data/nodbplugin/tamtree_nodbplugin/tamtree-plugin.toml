@@ -1,0 +1,10 @@
+[plugin]
+name = "tamtree-nodbplugin"
+version = "0.1.0"
+kinds = ["plugin"]
+
+[contracts]
+sdk = "^2.0"
+
+[entry_points]
+"tamtree.plugins" = "tamtree_nodbplugin:register"

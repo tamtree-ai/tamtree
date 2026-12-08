@@ -1,0 +1,15 @@
+[plugin]
+name = "tamtree-nodes-sentiment"
+version = "0.1.0"
+kinds = ["node"]
+license = "Apache-2.0"
+publisher = "tamtree-examples"
+
+[capabilities]
+permissions = []
+
+[contracts]
+sdk = "^2.0"
+
+[entry_points]
+"tamtree.nodes" = "tamtree_nodes_sentiment:NODES"

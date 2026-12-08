@@ -1,0 +1,25 @@
+{
+  "node_outputs": {
+    "digest": {
+      "main": [
+        {
+          "binary": null,
+          "json": {}
+        }
+      ]
+    },
+    "email": {
+      "main": [
+        {
+          "binary": null,
+          "json": {
+            "comments": null,
+            "subject": " new comments on ",
+            "to": "owner@example.com"
+          }
+        }
+      ]
+    }
+  },
+  "status": "succeeded"
+}

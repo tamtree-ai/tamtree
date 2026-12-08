@@ -1,0 +1,49 @@
+apiVersion: tamtree.dev/v1
+kind: Template
+metadata:
+  name: delivery-exception-suite
+  version: 1.0.0
+  description: >-
+    Last-mile delivery exception handling: deterministic preprocess (dedupe,
+    noise filter, injection scan), playbook-grounded resolution + customer
+    communication crew, and fixture-backed ops tools (customers, lockers,
+    escalation rules). Port of the Project 3 multi-agent notebook onto Tamtree
+    template + plugin + MCP surfaces. Ships zero credentials — every external
+    dependency is a slot.
+  license: Apache-2.0
+  publisher: tamtree-examples
+spec:
+  requires:
+    models:
+      - capability: chat+tools
+        slot: primary
+      - capability: embeddings
+        slot: embedder
+    plugins:
+      - name: tamtree-nodes-delivery-preprocess
+        contracts:
+          plugin: "^0.1"
+    mcp:
+      - slot: delivery-ops
+        description: >-
+          Delivery ops MCP server: shipment rows, customer profiles, locker
+          eligibility, escalation rules, and playbook search.
+        tools:
+          - shipment_rows_tool
+          - lookup_customer_profile_tool
+          - check_locker_availability_tool
+          - check_escalation_rules_tool
+          - search_playbook_tool
+          - read_delivery_logs_tool
+    knowledge:
+      - slot: exception-playbook
+        description: Exception resolution playbook KB (ingest the PDF at install).
+        embedder: embedder
+  resources:
+    - skills/exception-resolution.yaml
+    - personas/ops-desk.yaml
+    - policies/no-unsupervised-send.yaml
+    - knowledge/exception-playbook.yaml
+    - agents/exception-lead.yaml
+    - flows/exception-intake.yaml
+    - flows/exception-crew.yaml

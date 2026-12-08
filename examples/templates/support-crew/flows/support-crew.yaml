@@ -1,0 +1,17 @@
+apiVersion: tamtree.dev/v1
+kind: Flow
+metadata:
+  name: support-crew
+  display_name: Support crew
+spec:
+  api_version: tamtree.dev/v1
+  flow_type: crew
+  nodes:
+    - id: lead
+      type: tamtree.agent
+      position: [80.0, 160.0]
+      params:
+        agent_id: support-agent
+  connections: []
+  nodes_in_order:
+    - lead

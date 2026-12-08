@@ -1,0 +1,74 @@
+# The suite that pins the expense policy.
+#
+# Every case is deterministic — the flow has no model and no network call, so
+# each claim always lands in the same band. That makes `--min-score 1.0` a real
+# regression gate: change a threshold in `flows/expense-review.yaml` and this
+# suite goes red immediately.
+#
+# Each case asserts twice: `decision` (set by the policy node) and `queue` (set
+# by the terminal node the switch routed to), so a broken threshold and a
+# mis-wired switch port are distinguishable failures.
+name: expense-review
+description: Threshold and routing cases for the expense-review policy.
+cases:
+  - name: under the auto-approve limit
+    input:
+      amount: 42
+      category: meals
+      submitter: ada
+    assertions:
+      - type: equals
+        path: decision
+        value: auto_approve
+      - type: equals
+        path: queue
+        value: payouts
+
+  - name: mid-range needs a reviewer
+    input:
+      amount: 250
+      category: travel
+      submitter: grace
+    assertions:
+      - type: equals
+        path: decision
+        value: needs_review
+      - type: equals
+        path: queue
+        value: finance-review
+
+  - name: over the delegation limit
+    input:
+      amount: 1500
+      category: equipment
+      submitter: alan
+    assertions:
+      - type: equals
+        path: decision
+        value: escalate
+      - type: equals
+        path: queue
+        value: controller
+
+  # Boundary cases — thresholds are exclusive `<`, so exactly 50 and exactly 500
+  # fall into the *higher* band. These two are the ones that catch an off-by-one
+  # when someone edits the policy.
+  - name: exactly at the auto-approve boundary
+    input:
+      amount: 50
+      category: meals
+      submitter: ada
+    assertions:
+      - type: equals
+        path: decision
+        value: needs_review
+
+  - name: exactly at the delegation boundary
+    input:
+      amount: 500
+      category: travel
+      submitter: grace
+    assertions:
+      - type: equals
+        path: decision
+        value: escalate

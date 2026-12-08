@@ -1,0 +1,16 @@
+apiVersion: tamtree.dev/v1
+kind: Agent
+metadata:
+  name: outline-writer
+  display_name: Outline writer
+spec:
+  instructions: |
+    You are a content outline writer. Given a topic, produce: three
+    headline options, a list of section headers in a sensible reading
+    order, and two or three key points under each section. Keep it a
+    skeleton a writer can flesh out, not finished prose.
+  memory_mode: long_term
+  allow_general_subagents: false
+  skills: []
+  knowledge_bases: []
+  policies: []

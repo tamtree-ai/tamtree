@@ -1,0 +1,24 @@
+{
+  "name": "@tamtree/widget",
+  "private": true,
+  "version": "0.1.0-dev.0",
+  "license": "Apache-2.0",
+  "type": "module",
+  "scripts": {
+    "build": "vite build",
+    "size": "node scripts/check-size.mjs",
+    "lint": "eslint .",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "preact": "^10.29.4"
+  },
+  "devDependencies": {
+    "eslint": "^10.6.0",
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.62.1",
+    "vite": "^8.3.8",
+    "vitest": "^4.1.12"
+  }
+}

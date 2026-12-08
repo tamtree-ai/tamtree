@@ -1,0 +1,44 @@
+# Custom postgres_exporter queries.
+#
+# One query, because it answers a question nothing else can see: how long until
+# the partitioned tables run out of partitions.
+#
+# Nothing in Tamtree creates future partitions today — each partitioned table
+# ships with the current month and the next. When the newest one expires the
+# run_events sink drops rows fail-soft: runs keep succeeding while their history
+# silently stops being recorded. This metric is what makes that visible BEFORE
+# it happens, and it is the source of the TamtreePartitionRunwayShort alert.
+
+tamtree_partition:
+  query: >-
+    WITH bounds AS (
+      SELECT
+        parent.relname AS parent_table,
+        (regexp_match(
+           pg_get_expr(child.relpartbound, child.oid),
+           $$TO \('([^']+)'\)$$
+         ))[1]::timestamptz AS upper_bound
+      FROM pg_inherits
+      JOIN pg_class parent ON parent.oid = pg_inherits.inhparent
+      JOIN pg_class child  ON child.oid  = pg_inherits.inhrelid
+      WHERE parent.relkind = 'p' AND child.relkind = 'r'
+    )
+    SELECT
+      COALESCE(
+        MIN(EXTRACT(EPOCH FROM (newest - now())) / 86400),
+        0
+      )::float AS runway_days
+    FROM (
+      SELECT parent_table, MAX(upper_bound) AS newest
+      FROM bounds
+      WHERE upper_bound IS NOT NULL
+      GROUP BY parent_table
+    ) newest_per_table
+  master: true
+  metrics:
+    - runway_days:
+        usage: "GAUGE"
+        description: >-
+          Days until the earliest-expiring partitioned table runs out of
+          partitions. Zero means at least one table is already past its newest
+          partition and is dropping rows.

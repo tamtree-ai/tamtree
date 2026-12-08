@@ -1,0 +1,41 @@
+[project]
+name = "tamtree-vectorstore-opensearch"
+version = "0.1.0.dev0"
+description = "OpenSearch vector-store adapter for Tamtree."
+requires-python = ">=3.12"
+license = "Apache-2.0"
+# The SDK facade and the vendor client, and nothing else Tamtree-shaped. A
+# plugin that needed `tamtree-server` would not be a plugin — that is what
+# import-linter Rule 7 and this dependency list say between them.
+#
+# `[async]` because every adapter method is a coroutine: the sync client would
+# block the event loop the ingest and retrieval paths run on.
+#
+# `botocore` is not opensearch-py's dependency and is listed here deliberately.
+# `AWSV4SignerAsyncAuth` imports `botocore.auth.SigV4Auth` *inside* its `sign()`
+# call, so an Amazon OpenSearch Service connection without botocore installed
+# fails on the first request rather than at boot — an obscure failure exactly
+# where the credential story is hardest to debug. Declaring it makes the
+# `aws_sigv4` mode work by construction.
+dependencies = [
+    "tamtree-plugin-sdk",
+    "opensearch-py[async]>=2.7",
+    "botocore>=1.34",
+]
+
+# Registration is unconditional: this adapter is configured per *connection*,
+# not by a process-wide setting, so there is nothing to check at boot
+# and no reason to route through a `tamtree.plugins` callable. The family entry
+# point names the class; the registry instantiates it.
+[project.entry-points."tamtree.vector_stores"]
+opensearch = "tamtree_vectorstore_opensearch:OpenSearchAdapter"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["tamtree_vectorstore_opensearch"]
+
+[tool.uv.sources]
+tamtree-plugin-sdk = { workspace = true }

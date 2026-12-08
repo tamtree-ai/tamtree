@@ -1,0 +1,14 @@
+apiVersion: tamtree.dev/v1
+kind: Policy
+metadata:
+  name: no-approval-promises
+spec:
+  # `mandatory` enforcement blocks a violating answer; `advisory` only records
+  # it. Start advisory when you introduce a policy to a live workspace, then
+  # tighten once the guardrail events show it is not firing on false positives.
+  enforcement: mandatory
+  content_md: |
+    Never state or imply that an expense is approved, reimbursed, or paid.
+    Only the finance system grants approval — this agent explains which band a
+    claim falls into and what happens next. If asked to approve, decline and
+    name the queue the claim is routed to.

@@ -1,0 +1,68 @@
+{
+  "node_outputs": {
+    "done": {
+      "main": [
+        {
+          "binary": null,
+          "json": {
+            "handled": 3,
+            "summary": "draft is YES after 3 records"
+          }
+        }
+      ]
+    },
+    "finished": {
+      "true": [
+        {
+          "binary": null,
+          "json": {
+            "handled": 3,
+            "summary": "draft is YES after 3 records"
+          }
+        }
+      ]
+    },
+    "remember": {
+      "main": [
+        {
+          "binary": null,
+          "json": {
+            "approved": "YES",
+            "records": 3
+          }
+        }
+      ]
+    },
+    "report": {
+      "main": [
+        {
+          "binary": null,
+          "json": {
+            "handled": 3,
+            "summary": "draft is YES after 3 records"
+          }
+        }
+      ]
+    },
+    "review": {
+      "main": [
+        {
+          "binary": null,
+          "json": {
+            "approved": "YES",
+            "records": 3
+          }
+        }
+      ]
+    },
+    "start": {
+      "main": [
+        {
+          "binary": null,
+          "json": {}
+        }
+      ]
+    }
+  },
+  "status": "succeeded"
+}

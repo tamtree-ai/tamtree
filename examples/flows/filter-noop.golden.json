@@ -1,0 +1,89 @@
+{
+  "node_outputs": {
+    "generate": {
+      "main": [
+        {
+          "binary": null,
+          "json": {
+            "n": 1
+          }
+        },
+        {
+          "binary": null,
+          "json": {
+            "n": 2
+          }
+        },
+        {
+          "binary": null,
+          "json": {
+            "n": 3
+          }
+        },
+        {
+          "binary": null,
+          "json": {
+            "n": 4
+          }
+        },
+        {
+          "binary": null,
+          "json": {
+            "n": 5
+          }
+        },
+        {
+          "binary": null,
+          "json": {
+            "n": 6
+          }
+        }
+      ]
+    },
+    "keep_large": {
+      "main": [
+        {
+          "binary": null,
+          "json": {
+            "n": 4
+          }
+        },
+        {
+          "binary": null,
+          "json": {
+            "n": 5
+          }
+        },
+        {
+          "binary": null,
+          "json": {
+            "n": 6
+          }
+        }
+      ]
+    },
+    "passthrough": {
+      "main": [
+        {
+          "binary": null,
+          "json": {
+            "n": 4
+          }
+        },
+        {
+          "binary": null,
+          "json": {
+            "n": 5
+          }
+        },
+        {
+          "binary": null,
+          "json": {
+            "n": 6
+          }
+        }
+      ]
+    }
+  },
+  "status": "succeeded"
+}

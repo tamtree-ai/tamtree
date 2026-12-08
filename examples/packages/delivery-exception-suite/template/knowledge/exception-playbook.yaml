@@ -1,0 +1,14 @@
+apiVersion: tamtree.dev/v1
+kind: KnowledgeBase
+metadata:
+  name: exception-playbook
+  display_name: Exception resolution playbook
+spec:
+  description: >-
+    Operations playbook for last-mile delivery exceptions. Config only — no
+    documents ship in the package (§17.9). After install, ingest
+    `data/exception_resolution_playbook.pdf` (or your own playbook) from the
+    Knowledge page. Bound to the `exception-playbook` slot.
+  retriever_top_k: 4
+  chunk_target_tokens: 800
+  chunk_overlap_pct: 15

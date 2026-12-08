@@ -1,0 +1,28 @@
+{
+  "api_version": "tamtree.dev/v1",
+  "flow_type": "pipeline",
+  "nodes": [
+    {
+      "id": "generate",
+      "type": "tamtree.code",
+      "position": [0.0, 0.0],
+      "params": {"code": "items = [{\"json\": {\"n\": n}} for n in range(1, 7)]"}
+    },
+    {
+      "id": "keep_large",
+      "type": "tamtree.filter",
+      "position": [200.0, 0.0],
+      "params": {"condition": "{{ $json['n'] >= 4 }}"}
+    },
+    {
+      "id": "passthrough",
+      "type": "tamtree.noop",
+      "position": [400.0, 0.0]
+    }
+  ],
+  "connections": [
+    {"from_node": "generate", "to_node": "keep_large"},
+    {"from_node": "keep_large", "to_node": "passthrough"}
+  ],
+  "nodes_in_order": ["generate", "keep_large", "passthrough"]
+}

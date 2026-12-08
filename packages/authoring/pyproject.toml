@@ -1,0 +1,23 @@
+[project]
+name = "tamtree-authoring"
+version = "0.1.0.dev0"
+description = "Tamtree code-first authoring SDK (DP-B): typed builders that compile to canonical §17.10 FlowDefinition YAML"
+requires-python = ">=3.12"
+license = "FSL-1.1-ALv2"
+# Depends on the engine for the single validation function
+# (`validate_flow`) + deterministic topological order — the compiler reuses
+# them, never reimplements. This is a developer-time compiler front-end: no
+# Tamtree service ever imports it (enforced by import-linter), so it may reach
+# up to the engine without touching the microkernel's sdk-purity contract.
+dependencies = ["tamtree-kernel", "tamtree-engine"]
+
+[tool.uv.sources]
+tamtree-kernel = { workspace = true }
+tamtree-engine = { workspace = true }
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["tamtree_authoring"]

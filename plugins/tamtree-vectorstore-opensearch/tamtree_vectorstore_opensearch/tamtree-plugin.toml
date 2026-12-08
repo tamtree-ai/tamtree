@@ -1,0 +1,30 @@
+[plugin]
+name = "tamtree-vectorstore-opensearch"
+version = "0.1.0.dev0"
+# One kind, unlike the Qdrant plugin's two. That adapter registers conditionally
+# (no host, no URL, no client ⇒ no adapter) and so goes through a
+# `tamtree.plugins` callable, which is a second declared kind. This one is
+# configured per connection rather than per process, so the family entry point
+# names the class directly and `plugin` is not among its kinds.
+kinds = ["vector_store"]
+
+[capabilities]
+# `network` because the adapter talks to an OpenSearch cluster; `secrets`
+# because it is handed a decrypted credential (basic auth, an API key, or AWS
+# SigV4 keys) for every connection it serves.
+#
+# **No `egress_allowlist`, deliberately.** An allowlist names hosts the plugin
+# may reach, and this endpoint is whatever the workspace configured — a
+# self-managed cluster, or `*.<region>.es.amazonaws.com`. There is no host to
+# name at authoring time, and a placeholder would look like a control while
+# permitting nothing real.
+#
+# **No `database`.** The adapter never touches Postgres; tenant isolation is a
+# naming and filtering invariant (see the module docstring), not an RLS one.
+permissions = ["network", "secrets"]
+
+[contracts]
+sdk = "^2.0"
+
+[entry_points]
+"tamtree.vector_stores" = "tamtree_vectorstore_opensearch:OpenSearchAdapter"

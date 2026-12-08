@@ -1,0 +1,38 @@
+apiVersion: tamtree.dev/v1
+kind: Template
+metadata:
+  name: agent-council
+  version: 1.0.0
+  description: >-
+    A policy-gated council workflow — manual trigger with an idea, Gatekeeper
+    safety check, three parallel council agents, and a Judge that synthesizes
+    the final version. Agents install as drafts; wire model profiles before
+    publishing.
+  catalog:
+    title: Agent council
+    category: operations
+    integrations: []
+    primitives: [pipeline, agent, policy]
+    tags: [council, policy-gated, multi-agent, decision-making]
+    summary: >-
+      Puts a proposal through a policy-gated council: a Gatekeeper checks it
+      against company policy, three council agents weigh in from different
+      angles, and a Judge synthesizes one final, decisive version.
+    setup_minutes: 8
+spec:
+  requires:
+    plugins:
+      - name: tamtree-ai
+        contracts:
+          plugin: "^0.1"
+      - name: tamtree-nodes
+        contracts:
+          plugin: "^0.1"
+  resources:
+    - policies/company-policy.yaml
+    - agents/gatekeeper.yaml
+    - agents/council-alpha.yaml
+    - agents/council-beta.yaml
+    - agents/council-gamma.yaml
+    - agents/judge.yaml
+    - flows/agent-council.yaml

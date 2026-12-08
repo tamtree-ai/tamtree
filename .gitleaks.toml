@@ -1,0 +1,26 @@
+# gitleaks configuration: the default rules, minus known test fixtures.
+#
+# Every finding allowed here was checked by hand: fake keys that tests and the
+# skill scanner need in order to prove secrets are caught, and fixed dummy
+# secrets the CI and smoke stacks boot with. A real secret never belongs in
+# this repository; if gitleaks flags one, remove it and rotate it rather than
+# adding it here.
+#
+#   gitleaks dir . --config .gitleaks.toml
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "test fixtures and CI dummy secrets"
+paths = [
+  '''^(.*/)?packages/[^/]+/tests/''',
+  '''^(.*/)?e2e/''',
+]
+regexes = [
+  '''ci-(root-key|jwt-secret)-0123456789abcdef0123456789abcdef''',
+  '''smoke-pw-123456''',
+  '''fixture-token''',
+  '''AKIAABCDEFGHIJKLMNOP''',
+  '''EXAMPLEONLYDONOTUSE''',
+]

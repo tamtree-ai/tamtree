@@ -1,0 +1,32 @@
+apiVersion: tamtree.dev/v1
+kind: Template
+metadata:
+  name: bedrock-haiku-pipeline
+  version: 1.0.0
+  description: A runnable one-step pipeline — a manual trigger into an LLM Chat
+    node. Press Run to fire it. Leave the node's Model blank to use the workspace
+    default, or set it to an Amazon Bedrock Claude Haiku model profile
+    (provider bedrock, model us.anthropic.claude-haiku-4-5-20251001-v1:0) to
+    run on Bedrock.
+  catalog:
+    title: Bedrock Haiku pipeline
+    category: engineering
+    integrations: [bedrock]
+    primitives: [pipeline]
+    tags: [bedrock, quickstart, llm]
+    summary: >-
+      A runnable one-step pipeline — a manual trigger into an LLM Chat node.
+      Press Run to fire it as-is, or point the node's Model at an Amazon
+      Bedrock Claude Haiku model profile to run on Bedrock.
+    setup_minutes: 3
+spec:
+  requires:
+    plugins:
+      - name: tamtree-nodes
+        contracts:
+          plugin: "^0.1"
+      - name: tamtree-ai
+        contracts:
+          plugin: "^0.1"
+  resources:
+    - flows/bedrock-haiku-pipeline.yaml

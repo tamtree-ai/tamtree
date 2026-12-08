@@ -1,0 +1,195 @@
+# Flow 1 of 2 — "the simple way".
+#
+# A topic in, a 5-scene slideshow video out, on shipped nodes only: no plugin,
+# no custom node type. Nothing here names a vendor in *code* — the vendor
+# appears only in a URL and a request body, both of which are flow data, so
+# swapping fal.ai for Replicate or OpenAI Images is editing two params.
+#
+# The loop in this flow is invisible: `split_out` turns one item into five, and
+# every node after it runs its own `for item in items` inside ONE step. That is
+# the platform's primitive and it is the right default. See flow 2
+# (`topic-to-video-loop`) for the same job built with an explicit Loop, and the
+# package README for when to reach for which.
+apiVersion: tamtree.dev/v1
+kind: Flow
+metadata:
+  name: topic-to-video
+  display_name: Topic to video (the simple way)
+spec:
+  api_version: tamtree.dev/v1
+  flow_type: pipeline
+  nodes:
+    # 1. Run this flow with a payload like {"topic": "the water cycle"}.
+    - id: topic
+      type: tamtree.manual_trigger
+      position: [40.0, 160.0]
+      params: {}
+
+    # 2. One model call: turn the topic into exactly five scenes, each with a
+    #    prompt written for a text-to-image model. `model_profile` is left
+    #    blank to use the workspace default chat model.
+    - id: scenes
+      type: tamtree.extract
+      position: [280.0, 160.0]
+      params:
+        text: "{{ $json['topic'] }}"
+        schema:
+          type: object
+          properties:
+            scenes:
+              type: array
+              minItems: 5
+              maxItems: 5
+              items:
+                type: object
+                properties:
+                  scene_number:
+                    type: integer
+                    description: 1-based position of this scene in the story.
+                  title:
+                    type: string
+                    description: A short (3-6 word) title for the scene.
+                  visual_prompt:
+                    type: string
+                    description: >-
+                      A vivid, self-contained prompt describing exactly what
+                      the image for this scene should show, written for a
+                      text-to-image model — no reference to other scenes.
+                required: [scene_number, title, visual_prompt]
+                additionalProperties: false
+          required: [scenes]
+          additionalProperties: false
+
+    # 3. One item per scene from here on — everything downstream runs five
+    #    times (per-item execution), once per scene, inside one step.
+    - id: split_scenes
+      type: tamtree.split_out
+      position: [520.0, 160.0]
+      params:
+        field: data.scenes
+        include: no_other_fields
+
+    # 4. The vendor call — the generic HTTP Request node, not a vendor node.
+    #    `auth: credential` sends the API key from the credential bound to this
+    #    step's `api_key` slot; the key is never written into the flow (a
+    #    literal here would fail the package secret scan at export AND import)
+    #    and never reaches run history.
+    #
+    #    `timeout_s` is set explicitly rather than left to the 120 s default:
+    #    this ONE step makes all five vendor calls, so the budget it needs is
+    #    5 × the per-image latency, not one image's. That multiplication is the
+    #    single biggest practical difference between this flow and flow 2.
+    - id: generate_image
+      type: tamtree.http_request
+      position: [760.0, 160.0]
+      params:
+        method: POST
+        url: https://fal.run/fal-ai/flux/schnell
+        auth: credential
+        body:
+          prompt: "{{ $json['visual_prompt'] }}"
+          image_size: landscape_16_9
+      credentials:
+        api_key: fal_ai
+      settings:
+        timeout_s: 300
+
+    # 5. Fetch the produced image as bytes. fal.ai returns a public CDN URL, so
+    #    this step needs no auth at all — `response_format: binary` stores the
+    #    bytes through the same egress-policed client and emits a reference,
+    #    so the image never enters Temporal history.
+    - id: fetch_image
+      type: tamtree.http_request
+      position: [1000.0, 160.0]
+      params:
+        method: GET
+        url: "{{ $json['body']['images'][0]['url'] }}"
+        response_format: binary
+        output_binary_property: image
+      settings:
+        timeout_s: 300
+
+    # 6. Every generated image graduates into the workspace Asset Library —
+    #    this is what makes the images reusable outside this one run.
+    #
+    #    The name comes from the scene, but the HTTP node emits only
+    #    {status, headers, body}: it drops the input item's fields, so
+    #    `$json['title']` is gone by here. `$node('split_scenes').items[$item]`
+    #    reaches back to the scene at the same position, which is exact because
+    #    both HTTP steps emit one output per input, in order. Flow 2 does not
+    #    need this recipe — see the README's "reading the two flows".
+    - id: save_image
+      type: tamtree.save_asset
+      position: [1240.0, 160.0]
+      params:
+        name: "{{ $node('split_scenes').items[$item].json['title'] }}"
+        kind: image
+        binary_property: image
+        metadata:
+          tags: [topic-to-video]
+
+    # 7. Save Asset's output is the library record as JSON, not the bytes
+    #    (`ctx.assets`) — Load Asset reattaches the binary the Media node
+    #    needs next. This round-trip is a known gap (README, gap #2), and it is
+    #    identical in both flows: it has nothing to do with looping.
+    - id: load_image
+      type: tamtree.load_asset
+      position: [1480.0, 160.0]
+      params:
+        asset_id: "{{ $json['id'] }}"
+        binary_property: image
+
+    # 8. Fan-in is implicit too: the five images arrive as five items and the
+    #    Media node takes one attachment from each, so five items become one
+    #    render with no explicit aggregate step. Self-hosted only.
+    - id: slideshow
+      type: tamtree.media
+      position: [1720.0, 160.0]
+      params:
+        preset: slideshow
+        attachment: image
+        container: mp4
+        width: 1080
+        height: 1920
+        fps: 30
+        seconds_per_image: 3
+
+    # 9. The finished video also graduates into the Asset Library.
+    - id: save_video
+      type: tamtree.save_asset
+      position: [1960.0, 160.0]
+      params:
+        name: topic-to-video-output
+        kind: video
+        binary_property: media
+        metadata:
+          tags: [topic-to-video]
+
+  connections:
+    - from_node: topic
+      to_node: scenes
+    - from_node: scenes
+      to_node: split_scenes
+    - from_node: split_scenes
+      to_node: generate_image
+    - from_node: generate_image
+      to_node: fetch_image
+    - from_node: fetch_image
+      to_node: save_image
+    - from_node: save_image
+      to_node: load_image
+    - from_node: load_image
+      to_node: slideshow
+    - from_node: slideshow
+      to_node: save_video
+
+  nodes_in_order:
+    - topic
+    - scenes
+    - split_scenes
+    - generate_image
+    - fetch_image
+    - save_image
+    - load_image
+    - slideshow
+    - save_video

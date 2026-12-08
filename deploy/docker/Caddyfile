@@ -1,0 +1,80 @@
+# Production reverse proxy for the single-server shape.
+#
+# Caddy terminates TLS and is the only container publishing ports. Certificates
+# are obtained and renewed from Let's Encrypt automatically — there is no cron
+# job and no renewal wiring to forget. HTTP is redirected to HTTPS by default,
+# so that behaviour is not configured here; it is what Caddy already does.
+#
+# One variable, from the environment (see docker-compose.prod.yml):
+#   DOMAIN   the public hostname, e.g. tamtree.example.com
+#
+# For a local check without a public DNS name, set DOMAIN=localhost — Caddy
+# recognises that as a non-public name, issues from its own internal CA, and
+# makes no ACME request.
+#
+# ACME CONTACT EMAIL, if you want expiry warnings: add one line to the global
+# block below —
+#
+#     email ops@example.com
+#
+# It is deliberately not templated from an environment variable. The Caddyfile
+# has no conditionals, so an unset variable expands to a bare `email` token and
+# Caddy refuses to start — a crash-looping proxy is a worse failure than no
+# warning mail. Let's Encrypt does not require an account address.
+
+{
+	# No phone-home. Caddy's telemetry is already off by default; this
+	# makes the intent explicit and survives a future default change.
+	admin off
+}
+
+# Optional extra sites, such as a separate webhook origin. Every
+# *.caddy file in deploy/docker/caddy-sites/ is loaded; none are by default
+# (the shipped one ends in .example). See webhook-origin.caddy.example.
+import /etc/caddy/sites/*.caddy
+
+{$DOMAIN} {
+	# No `tls` directive on purpose. Caddy already picks the right issuer from
+	# the hostname: a public name goes to Let's Encrypt, while `localhost` and
+	# IP addresses get a locally-trusted cert from Caddy's internal CA. Forcing
+	# `tls internal` here would silently downgrade a real deployment to a
+	# self-signed certificate.
+
+	# The api role serves both the JSON API and the built studio SPA, so one
+	# upstream covers the whole site. The webhook ingress is a separate port on
+	# the same container in this shape (`tamtree all`).
+	handle /webhook/* {
+		reverse_proxy tamtree:8001
+	}
+
+	handle {
+		reverse_proxy tamtree:8000
+	}
+
+	# Compress text responses; the SPA bundle is the main beneficiary.
+	encode zstd gzip
+
+	# Access logs to stdout so `docker compose logs caddy` works and the
+	# json-file driver's rotation applies (see the compose logging block).
+	log {
+		output stdout
+		# The resume and test-capture URLs carry a bearer capability in the
+		# path: whoever holds one can resume a waiting step. Keep it
+		# out of the log, and so out of Loki. The app redacts its own access
+		# log the same way (tamtree_server/access_log.py).
+		format filter {
+			wrap console
+			request>uri regexp "^/webhook/(resume|test)/[^/?]+" "/webhook/$1/[redacted]"
+		}
+	}
+
+	header {
+		# HSTS. Only meaningful over a real certificate, harmless otherwise.
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		# The app sets its own CSP; these are the belt-and-braces headers that
+		# do not depend on knowing the app's content model.
+		X-Content-Type-Options nosniff
+		Referrer-Policy strict-origin-when-cross-origin
+		-Server
+	}
+}

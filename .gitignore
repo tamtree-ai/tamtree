@@ -1,0 +1,75 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.venv-kernel/
+.python-version.local
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+coverage.xml
+htmlcov/
+dist/
+# The support-triage example ships its compiled flows: the journey's
+# step-4 determinism gate diffs them, and step 2 validates them before it
+# compiles — so this one dist/ is committed, unlike the generic rule above.
+!examples/packages/support-triage-suite/workflow/dist/
+!examples/packages/support-triage-suite/workflow/dist/**
+build/
+*.egg-info/
+# design-fidelity screenshot output (scripts/design-shots.mjs, overlay-shots.mjs)
+packages/frontend/design-shots/
+
+# JS
+node_modules/
+.pnpm-store/
+*.tsbuildinfo
+coverage/
+.vite/
+playwright-report/
+test-results/
+
+# Env & secrets
+.env
+.env.*
+!.env.example
+
+# OS / editor
+.DS_Store
+.idea/
+.vscode/
+*.swp
+
+# local file:// object store (TAMTREE_OBJECT_STORE dev default)
+.tamtree/
+
+# local dev snapshots (DB dumps, object store tarballs)
+snapshots/
+
+# local dev runtime output
+var/
+
+# OpenTofu / Terraform (deploy/tofu). State holds every generated secret in
+# cleartext — root key, JWT secret, database role passwords, restic password.
+# `.terraform.lock.hcl` is deliberately NOT ignored: it is committed per stack.
+*.tfstate
+*.tfstate.*
+*.tfstate.backup
+.terraform/
+.terraform.tfstate.lock.info
+crash.log
+crash.*.log
+# Real variable files; the checked-in examples end .tfvars.example.
+*.tfvars
+*.tfvars.json
+!*.tfvars.example
+packages/frontend/design-shots*/
+
+# Demo pages symlink/copy the built widget bundle in; it is a build artifact.
+examples/packages/*/demo/widget.js
+cloud-functions
+
+
+# Old local mkdocs builds (the docs site now builds in tamtree-ai/tamtree-docs); never committed.
+site/

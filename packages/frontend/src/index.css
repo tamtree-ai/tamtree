@@ -1,0 +1,1514 @@
+/* Tamtree Studio — Tailwind v4 theme over the "Meridian" v3.0 design system.
+
+   Meridian is a replacement, not an evolution of the warm-brown v2.0 palette:
+   near-neutral blue-slate chrome so that colour, when it appears, always means
+   something. One brand hue (ember) carries identity and primary action; every
+   other hue is reserved for state and is never decorative. Structure comes from
+   1px hairlines, not shadow — shadow is spent only on things that genuinely
+   float (popovers, dialogs, the sticky save bar).
+
+   Contrast: every ink/surface pair used for text clears WCAG AA 4.5:1, and every
+   bare dot/bar clears 1.4.11's 3:1. Ratios were computed with the W3C relative-
+   luminance formula and are noted inline wherever a value was tuned to reach a
+   threshold rather than chosen for looks.
+
+   Three theme states: bare `:root` is the complete light palette; the dark
+   values are declared twice (OS preference, guarded so an explicit light choice
+   still wins, and the explicit `data-theme="dark"`). **The two dark blocks must
+   stay byte-identical — copy-paste between them, never retype.**
+   `src/editor/tokens.test.ts` asserts that parity from the source text. */
+
+@import 'tailwindcss';
+/* Canvas v4 motion + edge tokens. Kept in the editor folder because that's who
+   consumes them; imported here so they resolve app-wide and so the `@theme
+   inline` block below can map them to utilities. */
+@import './editor/tokens.css';
+
+:root {
+  /* ── Chrome & ink ──────────────────────────────────────────────────────────
+     The blue-slate ramp: near-black slate for headings, mid slate for body and
+     nav labels, lighter slate for icons, captions and micro-labels. Cool enough
+     to sit under an orange accent without either fighting the other. --ink-3
+     lands at 4.55:1 on --page, so it clears AA for the captions it carries. */
+  --page: #f3f3f3;
+  --surface: #ffffff;
+  --surface-2: #ececec;
+  --nested: #f8f8f8;
+  --popover: #ffffff;
+  --overlay: rgba(0, 0, 0, 0.4);
+
+  /* The band behind a sticky page hero (`PageHeader sticky`), and the only
+     thing that uses it. It has to be legible against both of its neighbours:
+     the shell's top bar sits directly on top of it and is glass over
+     --surface, and --page runs underneath it for the rest of the scroll. So
+     it is neither — a step off --page away from the top bar, far enough that
+     the hero reads as its own layer rather than as more page.
+
+     It lands on #f1f5f9, a step down from --page rather than up, which is what
+     holds it apart from the glass bar sitting on it — a band that stepped
+     toward white was too close to that bar to read as its own layer. The cost
+     lands on the eyebrow it carries: --ink-3 measures 4.38:1 here against
+     4.55:1 on --page, so under a sticky hero it no longer clears AA and the
+     eyebrow wants --ink-2 (9.5:1). The hairline the band draws underneath
+     itself is --line (#ecf0f5), one step darker again, so it stays visible.
+
+     Dark mode sits at #222223 — a step from --page toward --surface,
+     which there means upward. Both dark blocks carry it bare, because
+     `tokens.test.ts` holds them byte-identical — the reasoning lives here. */
+  --band: #ececec;
+
+  --ink: #1e1e1e;
+  --ink-2: #3b3b3b;
+  --ink-3: #686868;
+  --ink-inv: #ffffff;
+
+  /* --line is containers and dividers only — panel edges, panel head/foot,
+     table rows, tab bars, the rail's own edges. Form controls and buttons draw
+     with --line-2, which stays put: those are UI component boundaries that WCAG
+     1.4.11 holds to 3:1, whereas a panel edge is not the only cue that a panel
+     is there — the surface differs from the page underneath it. That separation
+     is what makes it safe to take --line this light. */
+  --line: #e5e5e5;
+  --line-2: #cecece;
+  --line-strong: #a0a0a0;
+
+  /* Chart gridlines (/trust, insights bars). Near-invisible is the correct
+     answer here — the data is the signal, the grid is scaffolding. */
+  --grid: #e8e8e8;
+
+  /* ── Brand: Ember ──────────────────────────────────────────────────────────
+     #ea580c is the accent: marks, rings, tints, the drop-cap, anything that is
+     not small text. Small text in brand meets WCAG AA (4.5:1), and that takes
+     two darker steps:
+
+     --brand-solid #c2410c is the filled button. White on it is 5.18:1; on
+       #ea580c it was 3.56:1, which cleared 1.4.11's 3:1 for non-text UI but not
+       the 14px label sitting on it.
+     --brand-ink #b13a0b is brand-as-text (links, active tabs, "Learn more").
+       It has to hold on the hero's --band as well as on --page: 5.11:1 on
+       #ececec, 5.44:1 on #f3f3f3. #c2410c would be 4.38:1 on the band, and
+       #ea580c was 3.01:1.
+
+     This reverses the earlier rule that ink and fill were the same hex as the
+     accent "so nothing renders a darker, redder orange than the one that was
+     chosen". The accent is still that orange wherever it is not carrying
+     text. --brand-hover/-press are pressed states, never a resting colour. */
+  --brand: #ea580c;
+  --brand-solid: #c2410c;
+  --brand-hover: #b13a0b;
+  --brand-press: #9a3412;
+  --brand-ink: #b13a0b;
+  --brand-soft: rgba(234, 88, 12, 0.09);
+  --brand-soft-2: rgba(234, 88, 12, 0.17);
+  --brand-ring: rgba(234, 88, 12, 0.32);
+  --brand-rgb: 234, 88, 12;
+
+  /* ── Compose: the Composer's own violet ────────────────────────────────────
+     The one hue in this file that is not the product's. Everything the Composer
+     authored or is offering wears it: the panel's mark and its Send, the Apply
+     on a proposal card, the dashed ghost tiles and edges on the canvas, the
+     "Proposed" swatch in the legend, the collapsed rail's in-flight dot.
+
+     Deliberately not --brand. The canvas already speaks ember for *your* state —
+     the selection, the running step, the primary action — and a proposal is
+     precisely the thing that is not yours yet. Two meanings on one hue is how a
+     dashed ember tile reads as a step someone forgot to configure rather than as
+     an offer nobody has accepted. Separating them is what makes "everything
+     violet is waiting on your decision" a rule a reader learns once.
+
+     #7c3aed measures 5.98:1 on --surface, so unlike --brand-ink it carries body
+     text as well as the non-text jobs — which it has to, because the change rows
+     on a proposal card are text. --compose-hover is a pressed state, never a
+     resting colour. */
+  --compose: #7c3aed;
+  --compose-solid: #7c3aed;
+  --compose-hover: #6d2fd6;
+  --compose-ink: #7c3aed;
+  --compose-soft: rgba(124, 58, 237, 0.07);
+  --compose-soft-2: rgba(124, 58, 237, 0.16);
+  --compose-ring: rgba(124, 58, 237, 0.28);
+  --compose-rgb: 124, 58, 237;
+
+  /* ── Canvas modes ──────────────────────────────────────────────────────────
+     The band, frame and canvas ground CanvasModeStrip and the canvas wrapper
+     (`data-canvas-mode`) draw when the canvas is not the plain draft. Each mode
+     owns a hue no other token claims: petrol for a past run or a published
+     version (read-only), tangerine for the draft on a run's data, amber for
+     the draft on a test case. -on is the text on the band (≥5.5:1), -accent
+     the active segment's text on its white pill, -frame the 3px border, and
+     -wash / -dot the canvas ground and grid under the mode.
+
+     canvas-mode-salience (2026-11-25): read-only was espresso #3b2a20 with a
+     taupe frame. A dark, unsaturated brown read as more header and was missed.
+     Petrol is cool against a warm, ember-led app, and it collides with none of
+     the canvas's other meanings: ember is selection, violet is proposals,
+     azure is running, green and red are status, gold is warning. The frame is
+     now the band's own colour, so the band and frame read as one boundary. */
+  --mode-run: #0e6f7c;
+  --mode-run-on: #ffffff;
+  --mode-run-accent: #0e6f7c;
+  --mode-run-frame: #0e6f7c;
+  --mode-run-wash: #e9f3f4;
+  --mode-run-dot: #8fbcc2;
+  --mode-data: #ec9a62;
+  --mode-data-on: #3b1500;
+  --mode-data-accent: #9a3412;
+  --mode-data-frame: #ec9a62;
+  --mode-data-wash: #f8efe7;
+  --mode-data-dot: #e5a479;
+  --mode-case: #e3a83a;
+  --mode-case-on: #3b1f00;
+  --mode-case-accent: #8a3b0b;
+  --mode-case-frame: #e3a83a;
+  --mode-case-wash: #f8f2e4;
+  --mode-case-dot: #d9b35e;
+
+  /* ── Focus ─────────────────────────────────────────────────────────────────
+     Focus is not a brand moment. It is a blue that no other token in this file
+     claims, so a focused field never reads as "ember state" — the border goes
+     blue for exactly as long as the caret is in it, then goes back. One
+     hairline, no halo: the field's own border is the indicator, which is also
+     why nothing in a dense two-column form shifts as you tab through it.
+     #2563eb measures 5.17:1 on --surface and 3.68:1 on --surface-2, clearing
+     1.4.11's 3:1 for the non-text job a border does.
+
+     --focus-ring is the glow that sits outside that border. It is deliberately
+     fainter than --brand-ring was (0.20 against 0.32): the border is the
+     indicator and carries the contrast on its own, so the glow only has to
+     lift the field off the page. Read it as a shadow, not a second ring — at
+     this alpha it cannot be mistaken for the border it surrounds. */
+  --focus: #007acc;
+  --focus-ring: rgba(0, 122, 204, 0.2);
+
+  /* ── State ─────────────────────────────────────────────────────────────────
+     ⚠ The -ink values are a deliberate, eyes-open exception to the contrast rule
+     the rest of this file follows. They are softened and desaturated to match
+     the Meridian reference, and measure roughly 3.1–4.1:1 on their own -soft
+     wash where AA asks 4.5:1 for the 11px badge text they carry. That is the
+     whole cost, recorded so nobody has to rediscover it. To buy AA back, the
+     lever is not colour: badge text at 18.66px bold would qualify for the
+     large-text 3:1 threshold, and every value here already clears that.
+
+     The bare hues equal their -ink. A card's status edge sits inches from the
+     badge naming that status, and two shades of nearly-the-same green read as a
+     mistake rather than a system — so there is one colour per state, used for
+     the text, the border, the dot, the meter fill and the edge alike. Verified
+     against --surface-2 (the lightest non-white surface any of them touch) for
+     the non-text job they do: good 3.00 · warn 3.06 · danger 3.54 ·
+     running 3.05 · live 3.02 — all at or above 1.4.11's 3:1. `good` sits
+     exactly on the line; do not lighten it without redoing that arithmetic. */
+  --good: #388a34;
+  --good-soft: #eef7ee;
+  --good-ink: #388a34;
+
+  --warn: #a57600;
+  --warn-soft: #fdf7e6;
+  --warn-ink: #a57600;
+
+  --danger: #cd3131;
+  --danger-soft: #fdf0f0;
+  --danger-ink: #cd3131;
+  --danger-ring: rgba(205, 49, 49, 0.32);
+
+  --running: #1a85ff;
+  --running-soft: #eef5ff;
+  --running-ink: #1a85ff;
+
+  /* Step Workbench: a step that ran as a dry run — built its request and
+     sent nothing. Teal, so it reads apart from running blue and brand orange. */
+  --dry-run: #0d9488;
+  --dry-run-soft: #effaf8;
+  --dry-run-ink: #0f766e;
+  --dry-run-rgb: 13, 148, 136;
+  /* resume-plan: a step whose output is reused from an earlier run — the run
+     panel's Reuse chip. Indigo, so it reads apart from run (brand), send
+     (danger) and preview (dry-run teal). */
+  --reuse: #6366f1;
+  --reuse-soft: #eef0fe;
+  --reuse-ink: #4f46e5;
+  /* A run that sends for real — the danger red under its own
+     name (\`--live\` is already the published-and-live green), so the run-mode
+     banner's glow can be told apart from an error. */
+  --sending: var(--danger);
+  --sending-soft: var(--danger-soft);
+  --sending-ink: var(--danger-ink);
+  --sending-rgb: 205, 49, 49;
+
+  --neutral-soft: #f3f3f3;
+  --neutral-ink: #616161;
+
+  /* Live signal — the one acid note in the palette. Reserved for "happening
+     right now" (streaming run, connected executor). Never a success colour.
+     This hue runs close to the 3:1 floor as a bare dot — re-check it if it
+     moves again. */
+  --live: #789838;
+  --live-soft: #f6fbec;
+  --live-ink: #789838;
+
+  /* ── Data series (categorical; CVD-checked, none competes with --brand) ──── */
+  --series-1: #2a78d6;
+  --series-2: #12a07a;
+  --series-3: #d98a00;
+  --series-4: #8b5cf6;
+  --series-5: #d1567f;
+
+  /* ── Code-editor syntax palette (CVD-safe; maps to the CodeMirror theme) ─── */
+  --code-kw: #0000ff;
+  --code-str: #a31515;
+  --code-num: #098658;
+  --code-com: #008000;
+  --code-fn: #795e26;
+  --code-type: #267f99;
+
+  /* ── Agent identity ramp ───────────────────────────────────────────────────
+     12 hues 30° apart, re-derived onto the slate base so the ramp sits in
+     Meridian's cool register. Bucket index comes from `agentHue()`
+     (lib/identity.ts), a stable hash mod 12. This is functional colour, not
+     decoration — it is how an agent gets an identity you can recognise across
+     screens — which is why it survives a system that otherwise reserves every
+     hue for state. Every -soft/-ink pair clears 4.5:1 letter-on-wash in both
+     themes (W3C relative-luminance formula; light min 4.65:1, dark min 4.61:1,
+     per-pair margins noted below). Keep both dark blocks identical to this
+     ramp's dark counterparts — copy-paste, never retype. */
+  --identity-0-soft: #f6eee9;
+  --identity-0-ink: #a55527; /* 4.65:1 */
+  --identity-1-soft: #f6f5e9;
+  --identity-1-ink: #786c1c; /* 4.86:1 */
+  --identity-2-soft: #f1f6e9;
+  --identity-2-ink: #56781c; /* 4.69:1 */
+  --identity-3-soft: #ebf6e9;
+  --identity-3-ink: #2a7c1d; /* 4.74:1 */
+  --identity-4-soft: #e9f6ee;
+  --identity-4-ink: #1d7c40; /* 4.73:1 */
+  --identity-5-soft: #e9f6f5;
+  --identity-5-ink: #1c786c; /* 4.82:1 */
+  --identity-6-soft: #e9f1f6;
+  --identity-6-ink: #25719d; /* 4.70:1 */
+  --identity-7-soft: #e9ebf6;
+  --identity-7-ink: #2c3fba; /* 7.02:1 */
+  --identity-8-soft: #eee9f6;
+  --identity-8-ink: #602cba; /* 6.89:1 */
+  --identity-9-soft: #f5e9f6;
+  --identity-9-ink: #a72cba; /* 4.82:1 */
+  --identity-10-soft: #f6e9f1;
+  --identity-10-ink: #ba2c86; /* 4.72:1 */
+  --identity-11-soft: #f6e9eb;
+  --identity-11-ink: #ba2c3f; /* 5.07:1 */
+
+  /* ── Type ──────────────────────────────────────────────────────────────────
+     A system stack, not a webfont. Meridian is an instrument panel — the type's
+     job is to be legible at 11px and get out of the way, and shipping zero font
+     bytes is the right trade for that. */
+  --font: ui-sans-serif, -apple-system, 'SF Pro Text', 'Segoe UI', Roboto,
+    'Helvetica Neue', Arial, sans-serif;
+  --font-mono-stack: ui-monospace, 'SF Mono', 'JetBrains Mono', Menlo, Consolas,
+    monospace;
+
+  /* Six steps, and only six. Every field label, table header and small caption
+     is --t-micro set uppercase and tracked — that is the signature of the
+     system, and it appears everywhere a label appears. */
+  --t-display: 28px; /* page title (one per page)     */
+  --t-title: 20px; /*   panel + section titles      */
+  --t-lead: 16px; /*    card titles, emphasised    */
+  --t-body: 14px; /*    default                    */
+  --t-sm: 13px; /*      dense cells, secondary   */
+  --t-micro: 11px; /*   the micro-label             */
+
+  /* The brand mark's tree, drawn on the mark's own fill in either theme — the
+     identity colour, so it does not follow --surface into dark mode. */
+  --mark-paper: #fdfcfb;
+
+  /* ── Space: 8pt rhythm, 4pt inside a component ───────────────────────────── */
+  --s1: 4px;
+  --s2: 8px;
+  --s3: 12px;
+  --s4: 16px;
+  --s5: 24px;
+  --s6: 32px;
+  --s7: 48px;
+  --s8: 64px;
+
+  /* ── Radius ────────────────────────────────────────────────────────────────
+     Buttons sit one step softer than the rest of the small-radius family. Their
+     own token rather than nudging --r-sm, because --r-sm is also the badge, the
+     tag, the input and the nav item — a button is the thing you press, and it is
+     the only one that wanted the extra roundness. */
+  --r-sm: 6px;
+  --r-btn: 8px;
+  --r: 10px;
+  --r-lg: 14px;
+  --r-pill: 999px;
+
+  /* ── Elevation ─────────────────────────────────────────────────────────────
+     Meridian is hairline-first. There is no resting shadow on a card or a
+     section — structure is the 1px border. These three exist for the only
+     things that genuinely float above the page.
+
+     `--shadow-panel` is `--shadow-pop` re-tuned for a large surface rather than
+     a small one. A menu is ~200px tall, so pop's 24px blur and its -6px spread
+     read as a soft edge all the way round it; on the step panel — a full-height
+     card inset over the editor — the same values pull the shadow so far inside
+     the box that the long edges have almost nothing under them, and the card
+     reads as pasted on rather than laid on. Wider blur, less negative spread.
+
+     And weaker: a large surface casts a large shadow, so pop's opacity over
+     50px of blur and 900px of edge stops being a soft edge and becomes a grey
+     border drawn twice. This one is a haze — enough to lift the card off the
+     editor, not enough to be a colour anyone could name. Measured on screen it
+     darkens the page by 3–6 of 255 across its whole falloff.
+
+     Worth knowing when tuning it: the card also carries a 1px `--line`, which
+     is a 12-of-255 step — twice this whole shadow, and hard where the shadow is
+     soft. Whatever reads as "the edge" of that card is the hairline, not this;
+     lowering these numbers further will not change it. The hairline earns its
+     place because the card floats on the *canvas*, whose dot grid runs on
+     underneath it, and a soft halo alone does not separate a white panel from a
+     patterned ground. */
+  --shadow-pop: 0 8px 24px -6px rgba(16, 21, 34, 0.16),
+    0 2px 6px -2px rgba(16, 21, 34, 0.1);
+  --shadow-panel: 0 20px 56px -16px rgba(16, 21, 34, 0.07),
+    0 4px 14px -8px rgba(16, 21, 34, 0.04);
+  --shadow-bar: 0 -6px 20px -10px rgba(16, 21, 34, 0.24);
+
+  /* Relief. A button is the one thing in Meridian you *press*, so it is the one
+     thing that spends an inset: a lit top edge and a shaded bottom one, drawn
+     only while the pointer is on it. --emboss-hi/-lo are the neutral pair, for
+     buttons that sit on --surface; filled buttons carry a warm pair of their
+     own, because a white highlight on orange is not the value a white highlight
+     on a panel is. */
+  --emboss-hi: rgba(255, 255, 255, 0.75);
+  --emboss-lo: rgba(15, 23, 42, 0.09);
+
+  /* Material for the two translucent surfaces in the system: the top bar and
+     the sticky save bar. Not a general-purpose treatment — dialogs and popovers
+     sit on opaque --popover with --shadow-pop. */
+  --glass-bg: color-mix(in srgb, var(--surface) 88%, transparent);
+  --glass-blur: 10px;
+
+  /* ── Motion ────────────────────────────────────────────────────────────────
+     `--fast` is hover/focus/colour; `--base` is anything that moves or resizes.
+     The canvas has its own four-step scale in editor/tokens.css, which names the
+     job rather than the number. */
+  --ease: cubic-bezier(0.2, 0.6, 0.3, 1);
+  --fast: 110ms;
+  --base: 180ms;
+
+  /* ── Shell metrics ─────────────────────────────────────────────────────────
+     --panel-w has no Meridian counterpart; it is the slide-panel width and stays
+     as it was. */
+  --gutter: 24px;
+  --rail-w: 232px;
+  --rail-w-collapsed: 60px;
+  --bar-h: 52px;
+  --panel-w: 600px;
+}
+
+/* ── Dark: OS preference (an explicit light choice still wins) ─────────────── */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    --page: #1e1e1e;
+    --surface: #252526;
+    --mark-paper: #fdfcfb; /* the brand mark keeps its paper in dark mode */
+    --surface-2: #2d2d2d;
+    --nested: #1e1e1e;
+    --popover: #2d2d2d;
+    --overlay: rgba(0, 0, 0, 0.6);
+    --band: #222223;
+
+    --ink: #e7e7e7;
+    --ink-2: #cccccc;
+    --ink-3: #9d9d9d;
+    --ink-inv: #1e1e1e;
+
+    --line: #333333;
+    --line-2: #474747;
+    --line-strong: #6b6b6b;
+
+    --grid: #2d2d2d;
+
+    --brand: #f97316;
+    --brand-solid: #f97316;
+    --brand-hover: #fb8c3c;
+    --brand-press: #ea580c;
+    --brand-ink: #fb923c;
+    --brand-soft: rgba(249, 115, 22, 0.16);
+    --brand-soft-2: rgba(249, 115, 22, 0.26);
+    --brand-ring: rgba(249, 115, 22, 0.42);
+    --brand-rgb: 249, 115, 22;
+
+    /* Lifted off #7c3aed the way --brand-ink is: on a near-black surface the
+       light-mode violet goes muddy, so the hue stays and the lightness climbs.
+       The washes gain alpha for the same reason every other -soft does here. */
+    --compose: #a78bfa;
+    --compose-solid: #8b5cf6;
+    --compose-hover: #a78bfa;
+    --compose-ink: #a78bfa;
+    --compose-soft: rgba(167, 139, 250, 0.16);
+    --compose-soft-2: rgba(167, 139, 250, 0.26);
+    --compose-ring: rgba(167, 139, 250, 0.42);
+    --compose-rgb: 167, 139, 250;
+
+    --mode-run: #0e6f7c;
+    --mode-run-on: #ffffff;
+    --mode-run-accent: #0e6f7c;
+    --mode-run-frame: #2a9aa8;
+    --mode-run-wash: #152427;
+    --mode-run-dot: #2d4c51;
+    --mode-data: #ec9a62;
+    --mode-data-on: #3b1500;
+    --mode-data-accent: #9a3412;
+    --mode-data-frame: #ec9a62;
+    --mode-data-wash: #241a12;
+    --mode-data-dot: #553923;
+    --mode-case: #e3a83a;
+    --mode-case-on: #3b1f00;
+    --mode-case-accent: #8a3b0b;
+    --mode-case-frame: #e3a83a;
+    --mode-case-wash: #221d10;
+    --mode-case-dot: #524220;
+
+    --focus: #007fd4;
+    --focus-ring: rgba(0, 127, 212, 0.35);
+
+    --good: #4caf6e;
+    --good-soft: rgba(76, 175, 110, 0.16);
+    --good-ink: #89d185;
+
+    --warn: #cca700;
+    --warn-soft: rgba(204, 167, 0, 0.16);
+    --warn-ink: #e2c08d;
+
+    --danger: #f14c4c;
+    --danger-soft: rgba(241, 76, 76, 0.16);
+    --danger-ink: #f48771;
+    --danger-ring: rgba(241, 76, 76, 0.42);
+
+    --running: #3794ff;
+    --running-soft: rgba(55, 148, 255, 0.16);
+    --running-ink: #75beff;
+    --dry-run: #2dd4bf;
+    --dry-run-soft: rgba(45, 212, 191, 0.14);
+    --dry-run-ink: #5eead4;
+    --dry-run-rgb: 45, 212, 191;
+    --reuse: #818cf8;
+    --reuse-soft: rgba(129, 140, 248, 0.16);
+    --reuse-ink: #a5b4fc;
+    --sending: var(--danger);
+    --sending-soft: var(--danger-soft);
+    --sending-ink: var(--danger-ink);
+    --sending-rgb: 241, 76, 76;
+
+    --neutral-soft: #2d2d2d;
+    --neutral-ink: #cccccc;
+
+    --live: #94d326;
+    --live-soft: rgba(148, 211, 38, 0.16);
+    --live-ink: #b2e254;
+
+    --series-1: #5f9fe8;
+    --series-2: #3fbf98;
+    --series-3: #e0a63c;
+    --series-4: #a98cf8;
+    --series-5: #e685a6;
+
+    --code-kw: #569cd6;
+    --code-str: #ce9178;
+    --code-num: #b5cea8;
+    --code-com: #6a9955;
+    --code-fn: #dcdcaa;
+    --code-type: #4ec9b0;
+
+    --identity-0-soft: #38281e;
+    --identity-0-ink: #db7a43; /* 4.63:1 */
+    --identity-1-soft: #38351e;
+    --identity-1-ink: #dac53e; /* 7.13:1 */
+    --identity-2-soft: #2f381e;
+    --identity-2-ink: #a1da3e; /* 7.39:1 */
+    --identity-3-soft: #22381e;
+    --identity-3-ink: #53da3e; /* 6.93:1 */
+    --identity-4-soft: #1e3828;
+    --identity-4-ink: #3eda77; /* 6.95:1 */
+    --identity-5-soft: #1e3835;
+    --identity-5-ink: #3edac5; /* 7.19:1 */
+    --identity-6-soft: #1e2f38;
+    --identity-6-ink: #3ea1da; /* 4.83:1 */
+    --identity-7-soft: #1e2238;
+    --identity-7-ink: #7685e5; /* 4.65:1 */
+    --identity-8-soft: #281e38;
+    --identity-8-ink: #9f76e5; /* 4.63:1 */
+    --identity-9-soft: #351e38;
+    --identity-9-ink: #d060e1; /* 4.61:1 */
+    --identity-10-soft: #381e2f;
+    --identity-10-ink: #e160b2; /* 4.66:1 */
+    --identity-11-soft: #381e22;
+    --identity-11-ink: #e26979; /* 4.74:1 */
+
+    --shadow-pop: 0 8px 24px -6px rgba(0, 0, 0, 0.55),
+      0 2px 6px -2px rgba(0, 0, 0, 0.4);
+    --shadow-panel: 0 20px 56px -16px rgba(0, 0, 0, 0.3),
+      0 4px 14px -8px rgba(0, 0, 0, 0.18);
+    --shadow-bar: 0 -6px 20px -10px rgba(0, 0, 0, 0.6);
+
+    /* Dark inverts the weighting: the lit edge is nearly gone and the shade
+       does the work, because relief on a dark surface reads as depth, not as
+       polish. */
+    --emboss-hi: rgba(255, 255, 255, 0.055);
+    --emboss-lo: rgba(0, 0, 0, 0.34);
+  }
+}
+
+/* ── Dark: explicit choice (identical values to the block above) ───────────── */
+:root[data-theme='dark'] {
+  --page: #1e1e1e;
+  --surface: #252526;
+  --mark-paper: #fdfcfb; /* the brand mark keeps its paper in dark mode */
+  --surface-2: #2d2d2d;
+  --nested: #1e1e1e;
+  --popover: #2d2d2d;
+  --overlay: rgba(0, 0, 0, 0.6);
+  --band: #222223;
+
+  --ink: #e7e7e7;
+  --ink-2: #cccccc;
+  --ink-3: #9d9d9d;
+  --ink-inv: #1e1e1e;
+
+  --line: #333333;
+  --line-2: #474747;
+  --line-strong: #6b6b6b;
+
+  --grid: #2d2d2d;
+
+  --brand: #f97316;
+  --brand-solid: #f97316;
+  --brand-hover: #fb8c3c;
+  --brand-press: #ea580c;
+  --brand-ink: #fb923c;
+  --brand-soft: rgba(249, 115, 22, 0.16);
+  --brand-soft-2: rgba(249, 115, 22, 0.26);
+  --brand-ring: rgba(249, 115, 22, 0.42);
+  --brand-rgb: 249, 115, 22;
+
+  /* Lifted off #7c3aed the way --brand-ink is: on a near-black surface the
+     light-mode violet goes muddy, so the hue stays and the lightness climbs.
+     The washes gain alpha for the same reason every other -soft does here. */
+  --compose: #a78bfa;
+  --compose-solid: #8b5cf6;
+  --compose-hover: #a78bfa;
+  --compose-ink: #a78bfa;
+  --compose-soft: rgba(167, 139, 250, 0.16);
+  --compose-soft-2: rgba(167, 139, 250, 0.26);
+  --compose-ring: rgba(167, 139, 250, 0.42);
+  --compose-rgb: 167, 139, 250;
+
+  --mode-run: #0e6f7c;
+  --mode-run-on: #ffffff;
+  --mode-run-accent: #0e6f7c;
+  --mode-run-frame: #2a9aa8;
+  --mode-run-wash: #152427;
+  --mode-run-dot: #2d4c51;
+  --mode-data: #ec9a62;
+  --mode-data-on: #3b1500;
+  --mode-data-accent: #9a3412;
+  --mode-data-frame: #ec9a62;
+  --mode-data-wash: #241a12;
+  --mode-data-dot: #553923;
+  --mode-case: #e3a83a;
+  --mode-case-on: #3b1f00;
+  --mode-case-accent: #8a3b0b;
+  --mode-case-frame: #e3a83a;
+  --mode-case-wash: #221d10;
+  --mode-case-dot: #524220;
+
+  --focus: #007fd4;
+  --focus-ring: rgba(0, 127, 212, 0.35);
+
+  --good: #4caf6e;
+  --good-soft: rgba(76, 175, 110, 0.16);
+  --good-ink: #89d185;
+
+  --warn: #cca700;
+  --warn-soft: rgba(204, 167, 0, 0.16);
+  --warn-ink: #e2c08d;
+
+  --danger: #f14c4c;
+  --danger-soft: rgba(241, 76, 76, 0.16);
+  --danger-ink: #f48771;
+  --danger-ring: rgba(241, 76, 76, 0.42);
+
+  --running: #3794ff;
+  --running-soft: rgba(55, 148, 255, 0.16);
+  --running-ink: #75beff;
+  --dry-run: #2dd4bf;
+  --dry-run-soft: rgba(45, 212, 191, 0.14);
+  --dry-run-ink: #5eead4;
+  --dry-run-rgb: 45, 212, 191;
+  --reuse: #818cf8;
+  --reuse-soft: rgba(129, 140, 248, 0.16);
+  --reuse-ink: #a5b4fc;
+  --sending: var(--danger);
+  --sending-soft: var(--danger-soft);
+  --sending-ink: var(--danger-ink);
+  --sending-rgb: 241, 76, 76;
+
+  --neutral-soft: #2d2d2d;
+  --neutral-ink: #cccccc;
+
+  --live: #94d326;
+  --live-soft: rgba(148, 211, 38, 0.16);
+  --live-ink: #b2e254;
+
+  --series-1: #5f9fe8;
+  --series-2: #3fbf98;
+  --series-3: #e0a63c;
+  --series-4: #a98cf8;
+  --series-5: #e685a6;
+
+  --code-kw: #569cd6;
+  --code-str: #ce9178;
+  --code-num: #b5cea8;
+  --code-com: #6a9955;
+  --code-fn: #dcdcaa;
+  --code-type: #4ec9b0;
+
+  --identity-0-soft: #38281e;
+  --identity-0-ink: #db7a43; /* 4.63:1 */
+  --identity-1-soft: #38351e;
+  --identity-1-ink: #dac53e; /* 7.13:1 */
+  --identity-2-soft: #2f381e;
+  --identity-2-ink: #a1da3e; /* 7.39:1 */
+  --identity-3-soft: #22381e;
+  --identity-3-ink: #53da3e; /* 6.93:1 */
+  --identity-4-soft: #1e3828;
+  --identity-4-ink: #3eda77; /* 6.95:1 */
+  --identity-5-soft: #1e3835;
+  --identity-5-ink: #3edac5; /* 7.19:1 */
+  --identity-6-soft: #1e2f38;
+  --identity-6-ink: #3ea1da; /* 4.83:1 */
+  --identity-7-soft: #1e2238;
+  --identity-7-ink: #7685e5; /* 4.65:1 */
+  --identity-8-soft: #281e38;
+  --identity-8-ink: #9f76e5; /* 4.63:1 */
+  --identity-9-soft: #351e38;
+  --identity-9-ink: #d060e1; /* 4.61:1 */
+  --identity-10-soft: #381e2f;
+  --identity-10-ink: #e160b2; /* 4.66:1 */
+  --identity-11-soft: #381e22;
+  --identity-11-ink: #e26979; /* 4.74:1 */
+
+  --shadow-pop: 0 8px 24px -6px rgba(0, 0, 0, 0.55),
+    0 2px 6px -2px rgba(0, 0, 0, 0.4);
+  --shadow-panel: 0 20px 56px -16px rgba(0, 0, 0, 0.3),
+    0 4px 14px -8px rgba(0, 0, 0, 0.18);
+  --shadow-bar: 0 -6px 20px -10px rgba(0, 0, 0, 0.6);
+
+  /* Dark inverts the weighting: the lit edge is nearly gone and the shade
+     does the work, because relief on a dark surface reads as depth, not as
+     polish. */
+  --emboss-hi: rgba(255, 255, 255, 0.055);
+  --emboss-lo: rgba(0, 0, 0, 0.34);
+}
+
+@theme inline {
+  --color-page: var(--page);
+  --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-band: var(--band);
+  --color-nested: var(--nested);
+  --color-popover: var(--popover);
+  --color-overlay: var(--overlay);
+  --color-hover: var(--surface-2);
+  --color-ink: var(--ink);
+  --color-ink-2: var(--ink-2);
+  --color-ink-3: var(--ink-3);
+  --color-ink-inv: var(--ink-inv);
+  --color-line: var(--line);
+  --color-line-2: var(--line-2);
+  --color-line-strong: var(--line-strong);
+  --color-grid: var(--grid);
+  --color-brand: var(--brand);
+  --color-brand-solid: var(--brand-solid);
+  --color-brand-hover: var(--brand-hover);
+  --color-brand-press: var(--brand-press);
+  --color-brand-ink: var(--brand-ink);
+  --color-brand-soft: var(--brand-soft);
+  --color-brand-soft-2: var(--brand-soft-2);
+  --color-brand-ring: var(--brand-ring);
+  --color-compose: var(--compose);
+  --color-compose-solid: var(--compose-solid);
+  --color-compose-hover: var(--compose-hover);
+  --color-compose-ink: var(--compose-ink);
+  --color-compose-soft: var(--compose-soft);
+  --color-compose-soft-2: var(--compose-soft-2);
+  --color-compose-ring: var(--compose-ring);
+  --color-mode-run: var(--mode-run);
+  --color-mode-run-on: var(--mode-run-on);
+  --color-mode-run-accent: var(--mode-run-accent);
+  --color-mode-run-frame: var(--mode-run-frame);
+  --color-mode-data: var(--mode-data);
+  --color-mode-data-on: var(--mode-data-on);
+  --color-mode-data-accent: var(--mode-data-accent);
+  --color-mode-data-frame: var(--mode-data-frame);
+  --color-mode-case: var(--mode-case);
+  --color-mode-case-on: var(--mode-case-on);
+  --color-mode-case-accent: var(--mode-case-accent);
+  --color-mode-case-frame: var(--mode-case-frame);
+  --color-focus: var(--focus);
+  --color-focus-ring: var(--focus-ring);
+  --color-series-1: var(--series-1);
+  --color-series-2: var(--series-2);
+  --color-series-3: var(--series-3);
+  --color-series-4: var(--series-4);
+  --color-series-5: var(--series-5);
+  --color-good: var(--good);
+  --color-good-soft: var(--good-soft);
+  --color-good-ink: var(--good-ink);
+  --color-warn: var(--warn);
+  --color-warn-soft: var(--warn-soft);
+  --color-warn-ink: var(--warn-ink);
+  --color-danger: var(--danger);
+  --color-danger-soft: var(--danger-soft);
+  --color-danger-ink: var(--danger-ink);
+  --color-danger-ring: var(--danger-ring);
+  --color-running: var(--running);
+  --color-running-soft: var(--running-soft);
+  --color-running-ink: var(--running-ink);
+  --color-dry-run: var(--dry-run);
+  --color-dry-run-soft: var(--dry-run-soft);
+  --color-dry-run-ink: var(--dry-run-ink);
+  --color-reuse: var(--reuse);
+  --color-reuse-soft: var(--reuse-soft);
+  --color-reuse-ink: var(--reuse-ink);
+  --color-sending: var(--sending);
+  --color-sending-soft: var(--sending-soft);
+  --color-sending-ink: var(--sending-ink);
+  --color-live: var(--live);
+  --color-live-soft: var(--live-soft);
+  --color-live-ink: var(--live-ink);
+  --color-neutral-soft: var(--neutral-soft);
+  --color-neutral-ink: var(--neutral-ink);
+  --color-edge: var(--edge);
+  --color-edge-done: var(--edge-done);
+  --color-identity-0-soft: var(--identity-0-soft);
+  --color-identity-0-ink: var(--identity-0-ink);
+  --color-identity-1-soft: var(--identity-1-soft);
+  --color-identity-1-ink: var(--identity-1-ink);
+  --color-identity-2-soft: var(--identity-2-soft);
+  --color-identity-2-ink: var(--identity-2-ink);
+  --color-identity-3-soft: var(--identity-3-soft);
+  --color-identity-3-ink: var(--identity-3-ink);
+  --color-identity-4-soft: var(--identity-4-soft);
+  --color-identity-4-ink: var(--identity-4-ink);
+  --color-identity-5-soft: var(--identity-5-soft);
+  --color-identity-5-ink: var(--identity-5-ink);
+  --color-identity-6-soft: var(--identity-6-soft);
+  --color-identity-6-ink: var(--identity-6-ink);
+  --color-identity-7-soft: var(--identity-7-soft);
+  --color-identity-7-ink: var(--identity-7-ink);
+  --color-identity-8-soft: var(--identity-8-soft);
+  --color-identity-8-ink: var(--identity-8-ink);
+  --color-identity-9-soft: var(--identity-9-soft);
+  --color-identity-9-ink: var(--identity-9-ink);
+  --color-identity-10-soft: var(--identity-10-soft);
+  --color-identity-10-ink: var(--identity-10-ink);
+  --color-identity-11-soft: var(--identity-11-soft);
+  --color-identity-11-ink: var(--identity-11-ink);
+
+  /* Motion (editor/tokens.css) as utilities: `duration-micro`, `ease-standard`,
+     … . `--transition-duration-*` and `--ease-*` are Tailwind v4's namespaces
+     for these — `--duration-*` is not one, and silently produces no utility.
+     `inline` matters here: each utility emits `var(--motion-duration-*)` rather
+     than the resolved number, so the reduced-motion block that zeroes those
+     variables still reaches every class built on them. */
+  --transition-duration-micro: var(--motion-duration-micro);
+  --transition-duration-short: var(--motion-duration-short);
+  --transition-duration-moderate: var(--motion-duration-moderate);
+  --transition-duration-slow: var(--motion-duration-slow);
+  --ease-standard: var(--motion-easing-standard);
+  --ease-enter: var(--motion-easing-enter);
+  --ease-exit: var(--motion-easing-exit);
+
+  /* Radius. Tailwind v4 maps the bare `rounded` utility to `--radius`, which is
+     the panel — the one container. `rounded-md`/`rounded-lg` are Tailwind
+     built-ins being deliberately overridden so the whole app draws from
+     Meridian's four steps and nothing else. */
+  --radius: var(--r-lg); /*    14px — panel, card, section  */
+  --radius-sm: var(--r-sm); /* 6px  — badge, tag, input, nav  */
+  --radius-btn: var(--r-btn); /* 8px — the thing you press     */
+  --radius-md: var(--r); /*      10px — callout, choice      */
+  --radius-lg: var(--r-lg); /*  14px — alias of the panel     */
+
+  /* Meridian's six type steps under Tailwind's names. There is no 3xl: the
+     largest size in the system is the 28px page title, one per page. */
+  --text-xs: var(--t-micro);
+  --text-sm: var(--t-sm);
+  --text-base: var(--t-body);
+  --text-lg: var(--t-lead);
+  --text-xl: var(--t-title);
+  --text-2xl: var(--t-display);
+
+  --font-sans: var(--font);
+  --font-mono: var(--font-mono-stack);
+
+  /* Space, so `p-s5` style utilities and raw var() reads agree. Tailwind's own
+     4px scale already lands on these numbers (`p-1`…`p-16`); these exist so the
+     scale can be named in CSS and enumerated on the foundations page. */
+  --spacing-s1: var(--s1);
+  --spacing-s2: var(--s2);
+  --spacing-s3: var(--s3);
+  --spacing-s4: var(--s4);
+  --spacing-s5: var(--s5);
+  --spacing-s6: var(--s6);
+  --spacing-s7: var(--s7);
+  --spacing-s8: var(--s8);
+}
+
+/* The only three resting shadows in the system — if something here grows a
+   fourth, the question to ask is whether that thing really floats. Buttons are
+   the one exception below, and only mid-press: they are flat at rest like
+   everything else. */
+@utility shadow-pop {
+  box-shadow: var(--shadow-pop);
+}
+@utility shadow-panel {
+  box-shadow: var(--shadow-panel);
+}
+@utility shadow-bar {
+  box-shadow: var(--shadow-bar);
+}
+
+/* ── Touch ──────────────────────────────────────────────────────────
+   Apple's HIG floor is 44×44, and every dense editor control in this tree is
+   ~34px because it was drawn for a mouse. Rather than grow every control for
+   everyone — which would cost the density a desktop editor is built on — the
+   floor applies on **coarse pointers only**, which is the population it exists
+   for. `pointer: coarse` and not a width query: a 1280px tablet is still a
+   finger, and a 900px browser window on a laptop is still a mouse.
+
+   `touch-target` is for anything you tap; `touch-row` is for a list row, where
+   the height belongs to the row and the label inside it should not stretch. */
+@utility touch-target {
+  @media (pointer: coarse) {
+    min-height: 44px;
+    min-width: 44px;
+  }
+}
+
+@utility touch-row {
+  @media (pointer: coarse) {
+    min-height: 44px;
+    align-items: center;
+  }
+}
+
+/* The insert picker's drag dot (design spec): drag is additive and
+   fine-pointer only, so the affordance that suggests it is too — a
+   dot promising a drag a touch reader cannot perform is a lie the coarse-
+   pointer floor above exists to prevent making the opposite way. */
+@utility fine-pointer-flex {
+  display: none;
+  @media (pointer: fine) {
+    display: flex;
+  }
+}
+
+/* A canvas control holds its on-screen size as the canvas zooms out.
+   Everything inside React Flow's transform paints at `size × zoom`, so a 44px
+   control is 28.6px at the 0.65 `fitView` lands on in iPad portrait. The scale
+   comes from `editor/canvas-touch.ts` as a custom property because it is
+   dynamic and Tailwind cannot template a class from it; the media query lives
+   here so a mouse never sees a control balloon as it zooms out. */
+@utility canvas-counter {
+  /* Declared here as well as set inline, so the utility is complete on its own
+     and an element that carries the class without the style is simply
+     unscaled rather than reading a property nobody defined. The inline style
+     wins where it exists — an element's own `style` beats any class. */
+  --canvas-counter: 1;
+  --canvas-counter-origin: center;
+  @media (pointer: coarse) {
+    transform: scale(var(--canvas-counter));
+    transform-origin: var(--canvas-counter-origin);
+  }
+}
+
+/* A checkbox is the one control that must NOT grow — a 44px tick box reads as
+   a panel, not a checkbox. What grows is the label around it, which is what
+   the finger lands on. Put this on a wrapper around a `Checkbox` that has a
+   `label`; the primitive renders that label as its root element. */
+@utility touch-check {
+  @media (pointer: coarse) {
+    & > label {
+      min-height: 44px;
+      align-items: center;
+    }
+  }
+}
+
+/* The "ghost input" — a field card's name/example read as data at rest,
+   not as a form, so the border and surface only appear on hover/focus (those
+   states are plain `border-transparent hover:border-line-2` utilities at the
+   call site, no help needed here). But there is no hover on a coarse pointer
+   to reveal the border, and an invisible affordance on a tablet is not an
+   affordance — pair with `ghost-input-floor` for the exception. `!important`
+   is load-bearing here, not decoration: this utility and the unconditional
+   `border-transparent`/`bg-transparent` at the call site are both single-class
+   selectors of equal specificity, so without it the coarse-pointer floor's
+   effect on any given page load would depend on Tailwind's utility generation
+   order rather than on the media query actually matching. */
+@utility ghost-input-floor {
+  @media (pointer: coarse) {
+    border-color: var(--line-2) !important;
+    background-color: var(--surface) !important;
+  }
+}
+
+/* ── Button relief ──────────────────────────────────────────────────────────
+   The whole treatment lives in :hover/:active — at rest a button is as flat as
+   a panel, and hairline-first is still the rule. Pressed, it gets a 1px raise,
+   a glow held close to the edge, a lit top edge and a shaded bottom one,
+   then that same emboss inverted on the way down.
+
+   Geometry lives here once, so a press feels identical across all five
+   variants; the five --btn-* colours are the only thing a variant sets. This is
+   deliberately plain CSS rather than @utility: it has to outrank the utility
+   layer, and hover/active/focus-visible have to resolve in *source* order
+   rather than in Tailwind's variant order, so a focused button can never lose
+   its ring to a hover glow.
+
+   The raise is 1px where this pattern normally takes 2. These are 34px buttons
+   sitting in toolbars at 6px gaps; at 2px the eye reads a row breaking
+   alignment rather than a button lifting.
+
+   Every inset is blurred and pulled back in by a negative spread rather than
+   drawn as a hairline. A crisp 1px highlight on an 8px radius reads as a seam
+   where it meets the corner; graded over 4px it reads as a lit edge. The
+   alphas are deliberately low — the target is a surface that looks slightly
+   curved under the light, not a bevelled one. */
+.btn-emboss:hover:not(:disabled) {
+  transform: translateY(var(--btn-raise, 0));
+  box-shadow:
+    0 0 16px var(--btn-glow, transparent),
+    0 4px 12px var(--btn-lift, transparent),
+    inset 0 2px 4px -3px var(--btn-hi, transparent),
+    inset 0 -6px 12px -8px var(--btn-lo, transparent);
+}
+.btn-emboss:active:not(:disabled) {
+  transform: none;
+  box-shadow: inset 0 4px 10px -5px var(--btn-press, transparent);
+}
+.btn-emboss:focus-visible {
+  outline: none;
+  box-shadow:
+    0 0 16px var(--btn-glow, transparent),
+    0 0 0 3px var(--brand-ring);
+}
+/* Space-bar activation is :active and :focus-visible at once, and it should
+   look pressed *and* focused rather than picking one. Last, so it wins both. */
+.btn-emboss:focus-visible:active:not(:disabled) {
+  box-shadow:
+    inset 0 4px 10px -5px var(--btn-press, transparent),
+    0 0 0 3px var(--brand-ring);
+}
+
+/* Filled. The highlight and the shade are the fill's own colour lit and
+   darkened, not the page's, and both hold in dark where the fill goes lighter
+   but stays warm. */
+.btn-emboss-brand {
+  --btn-raise: -1px;
+  --btn-glow: color-mix(in srgb, var(--brand-ring) 55%, transparent);
+  --btn-lift: color-mix(in srgb, var(--brand-solid) 30%, transparent);
+  --btn-hi: rgba(255, 255, 255, 0.32);
+  --btn-lo: rgba(88, 28, 0, 0.32);
+  --btn-press: rgba(88, 28, 0, 0.4);
+}
+
+/* Outlined on --surface: the lift and the emboss, no glow. Nothing on this
+   page should compete with the one primary. */
+.btn-emboss-neutral {
+  --btn-raise: -1px;
+  --btn-lift: var(--emboss-lo);
+  --btn-hi: var(--emboss-hi);
+  --btn-lo: var(--emboss-lo);
+  --btn-press: var(--emboss-lo);
+}
+
+/* Danger is the exception that earns a glow, because here the colour *is* the
+   warning and the hover is the last moment to notice it. */
+.btn-emboss-danger {
+  --btn-raise: -1px;
+  --btn-glow: color-mix(in srgb, var(--danger) 15%, transparent);
+  --btn-lift: var(--emboss-lo);
+  --btn-hi: var(--emboss-hi);
+  --btn-lo: var(--emboss-lo);
+  --btn-press: var(--emboss-lo);
+}
+
+/* Ghost and icon get the emboss and nothing else — no raise, no glow. They
+   live in toolbars and table rows, where a lifting button is a row that stops
+   lining up. */
+.btn-emboss-quiet {
+  --btn-hi: var(--emboss-hi);
+  --btn-lo: var(--emboss-lo);
+  --btn-press: var(--emboss-lo);
+}
+
+/* ── Card relief ────────────────────────────────────────────────────────────
+   The same treatment one size up, for a card whose whole face is a link. A
+   card is not pressed, so there is no :active half and no glow — only the
+   hover, and at rest it stays as flat as every other panel.
+
+   Three differences from the button, all of them scale. The insets are graded
+   over a longer distance (6px and 16px against 4px and 12px): on a 128px face
+   the button's tighter gradients read as a drawn line near the edge rather
+   than as a lit surface. The lift is thrown further and pulled back harder
+   (`-8px` spread) so the shadow stays under the card instead of haloing a box
+   this wide. And the raise stays 1px — in a three-across grid, 2px is a card
+   leaving its row rather than a card coming forward.
+
+   Paired with a border that firms up at the same moment; the relief says
+   "raised", the border still says where the card ends. As with the button, the
+   transition belongs to the component so the card can move colour and relief
+   on one clock — this holds the geometry only. */
+.card-emboss:hover {
+  transform: translateY(-1px);
+  box-shadow:
+    0 6px 16px -8px var(--emboss-lo),
+    inset 0 3px 6px -4px var(--emboss-hi),
+    inset 0 -8px 16px -10px var(--emboss-lo);
+}
+
+/* Collapses every transition/animation to effectively-instant for anyone who's
+   asked for it at the OS level. Global, not /trust-only. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+
+  /* Zeroed durations still let a transform land — it just lands instantly.
+     The emboss and the glow stay; only the movement goes. */
+  .btn-emboss:hover:not(:disabled) {
+    transform: none;
+  }
+}
+
+body {
+  @apply bg-page text-ink font-sans antialiased;
+  /* 14px body base; the design system's normal leading is 1.4. */
+  font-size: var(--t-body);
+  line-height: 1.4;
+}
+
+#root {
+  position: relative;
+}
+
+/* Custom scrollbars: thin, rounded, on the neutral border. */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background-color: var(--line-2);
+  border-radius: var(--r-pill);
+}
+::-webkit-scrollbar-thumb:hover {
+  background-color: var(--ink-3);
+}
+
+/* Pointer cursor on anything pressable. Tailwind v4's preflight dropped v3's
+   `button { cursor: pointer }` and the UA default is the arrow, so every button
+   in the app was reading as inert. This belongs here rather than as a class on
+   <Button>: most of the hundred-odd buttons are hand-rolled, and the only
+   version of this rule that stays true is one nobody has to remember.
+
+   In @layer base deliberately — a utility must still be able to win, because
+   `cursor-not-allowed` on a button that is blocked without being :disabled is a
+   real pattern here (EnforcementPicker, CataloguePicker). The :disabled carve-out
+   just avoids fighting the `disabled:cursor-not-allowed` those components
+   already set. */
+@layer base {
+  button:not(:disabled),
+  [role='button']:not([aria-disabled='true']) {
+    cursor: pointer;
+  }
+}
+
+/* Focus ring — the fallback for everything that does not style its own focus.
+
+   Fields opt out. They paint the blue border and glow from the field recipe
+   (components/ui/input.tsx), and this rule would ring that in ember 2px
+   further out, which is how a focused text box ended up wearing two colours at
+   once. The recipe's own `focus:outline-none` cannot win that fight: this rule
+   is unlayered and Tailwind's utilities are in @layer utilities, so the
+   unlayered one takes the cascade regardless of what a class says. Hence the
+   exclusion lives here, next to the rule it excludes from.
+
+   Checkboxes and radios are exempt from the exemption — they have no roomy
+   border to recolour, so the outline is still the best mark they have. */
+:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+
+input:not([type='checkbox'], [type='radio']):focus-visible,
+textarea:focus-visible,
+select:focus-visible,
+button[role='combobox']:focus-visible,
+[contenteditable='true']:focus-visible {
+  outline: none;
+}
+
+/* And the row that is *already* marked opts out too.
+
+   A tree row carries its selection as the design's band — `brand-soft` behind
+   it with a 3px brand bar down its inside edge — and the ring is the same
+   colour, drawn 2px *outside* the row. Together they read as a box around the
+   row rather than as a row that is picked: the reported symptom was "a broader
+   highlighted box" with orange borders above and below it.
+
+   Only the selected row. A tree's arrow keys move focus without selecting
+   (`RunTree`'s `move()`), so a focused-but-unselected row has nothing else
+   marking it and keeps the ring — which is the case the ring is for.
+
+   Here rather than as `outline-none` at the call site for the reason above:
+   the rule it is excusing itself from is unlayered, and a utility class cannot
+   outrank it however specific it looks. */
+[role='treeitem'][aria-selected='true']:focus-visible {
+  outline: none;
+}
+
+/* Menu rows, for the same reason. Radix moves focus to the highlighted row,
+   and the row already shows it with `data-[highlighted]:bg-hover`
+   (components/ui/menu.tsx). On top of that, the ring drew ember lines above
+   and below the row, clipped to the menu's width, which read as a red border
+   on hover. The highlight band is the mark, by keyboard as well as pointer. */
+[role='menuitem']:focus-visible,
+[role='menuitemcheckbox']:focus-visible,
+[role='menuitemradio']:focus-visible {
+  outline: none;
+}
+
+/* Animations — the overlay layer consumes these. */
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes fadeInDown {
+  from {
+    opacity: 0;
+    transform: translateY(-8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+@keyframes slideUp {
+  from {
+    opacity: 0;
+    transform: translateY(24px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+@keyframes slideInRight {
+  from {
+    transform: translateX(100%);
+  }
+  to {
+    transform: translateX(0);
+  }
+}
+@keyframes slideInLeft {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(0);
+  }
+}
+@keyframes toastIn {
+  from {
+    opacity: 0;
+    transform: translateY(-12px) scale(0.95);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+@keyframes spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
+}
+
+/* Skeleton: the shape of what is coming, not a spinner. Sized by the caller's
+   own width/height utilities. Meridian sweeps a gradient across the element
+   rather than sliding a pseudo-element over it — one paint, no overflow to
+   contain, and it survives being applied to something already positioned. */
+@keyframes shimmer {
+  from {
+    background-position: 200% 0;
+  }
+  to {
+    background-position: -200% 0;
+  }
+}
+.skeleton {
+  border-radius: var(--r-sm);
+  background: linear-gradient(
+    90deg,
+    var(--surface-2) 25%,
+    var(--nested) 50%,
+    var(--surface-2) 75%
+  );
+  background-size: 200% 100%;
+  animation: shimmer 1.4s linear infinite;
+}
+
+/* The two translucent surfaces in the system — the top bar and the sticky save
+   bar. Dialogs, popovers and toasts do *not* use this: they sit on opaque
+   --popover with --shadow-pop, because a menu you can read the page through is
+   a menu you have to read twice. */
+.glass {
+  background: var(--glass-bg);
+  backdrop-filter: saturate(1.4) blur(var(--glass-blur));
+  -webkit-backdrop-filter: saturate(1.4) blur(var(--glass-blur));
+}
+@supports not (backdrop-filter: blur(1px)) {
+  .glass {
+    background: var(--surface);
+  }
+}
+
+/* React Flow chrome on the design tokens (canvas dot grid + edge colors are set
+   on the components; these style the bits only CSS can reach). */
+.react-flow__edge.selected .react-flow__edge-path {
+  stroke: var(--brand);
+}
+.react-flow__controls {
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  /* Genuinely floats above the canvas, so it is one of the few things entitled
+     to a shadow. */
+  box-shadow: var(--shadow-pop);
+}
+.react-flow__controls-button {
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink-2);
+  fill: var(--ink-2);
+}
+.react-flow__controls-button:hover {
+  background: var(--surface-2);
+}
+/* The per-node selection ring is the whole selection affordance. React Flow
+   draws its own dotted bounding box over a multi-selection on top of that, and
+   two overlapping ways of saying "these are selected" reads as a stray square
+   rather than as a group. Kept in the tree (not `display: none`) because the
+   box is also the drag handle for moving the whole selection at once. */
+.react-flow__nodesselection-rect {
+  background: transparent;
+  border: none;
+}
+
+/* Canvas cursor: it names the pointer mode (`canvas-tool.ts`), which is most
+   of the point of having modes — the cursor is the only thing on screen that
+   says which one you are in while your eyes are on the canvas.
+
+   **Every rule here has to outrank React Flow's own**, and that is not a
+   theoretical concern: `base.css` ships `.react-flow__pane.draggable{cursor:
+   grab}` and `.react-flow__pane.selection{cursor:pointer}`, both two classes
+   deep. `draggable` tracks whether `panOnDrag` is literally `true` — the case
+   in hand mode and whenever space is held — so it cannot tell a hand from a
+   pointer on its own, and a one-class rule of ours loses to it outright. Caught
+   in a browser, on the mode that has since been removed: it showed a grab hand
+   while its left button was spent on clicking, which is the exact wrong
+   promise. So each mode rule names React Flow's class too and wins on
+   specificity rather than on load order, which for a stylesheet the library
+   also injects at runtime is not ours to rely on.
+
+   Reading order below is resting state → mode → in-flight → space-armed, and
+   the armed rules are last *and* at least as specific as anything above them,
+   because space-hold means panning regardless of mode. */
+.react-flow__pane {
+  cursor: default;
+}
+[data-tool='hand'] .react-flow__pane,
+[data-tool='hand'] .react-flow__pane.draggable {
+  cursor: grab;
+}
+/* Through the marquee drag too — React Flow switches to its own `pointer` the
+   moment a box starts, and a cursor that changes mid-gesture reads as the mode
+   having ended. */
+[data-tool='select'] .react-flow__pane,
+[data-tool='select'] .react-flow__pane.selection {
+  cursor: crosshair;
+}
+/* A pan actually in flight, whichever button started it. */
+.react-flow__pane.dragging,
+[data-tool='hand'] .react-flow__pane.dragging,
+[data-tool='select'] .react-flow__pane.dragging {
+  cursor: grabbing;
+}
+/* Expanding or collapsing a sub-workflow, animated — and only then.
+
+   The frame replaces a 60px tile with a box several hundred pixels across and
+   every neighbour after it steps aside at the same instant. As a jump cut there
+   is nothing for the eye to follow and no way to tell which step grew.
+
+   Scoped to `[data-settling]`, which `FlowCanvas` holds for the length of the
+   motion and no longer. A standing transition on `transform` would put 350ms of
+   lag on every node drag — the canvas would follow the pointer instead of
+   tracking it — which is the same reason the inspector drops its width
+   transition while its grip is held.
+
+   `width`/`height` carry the frame itself; `transform` carries the neighbours,
+   because that is what React Flow writes a node's position as. */
+[data-settling] .react-flow__node {
+  transition:
+    transform var(--motion-duration-moderate) var(--motion-easing-standard),
+    width var(--motion-duration-moderate) var(--motion-easing-standard),
+    height var(--motion-duration-moderate) var(--motion-easing-standard),
+    opacity var(--motion-duration-moderate) var(--motion-easing-standard);
+}
+/* A child's steps are positioned *inside* the frame, so they do not move when
+   it opens — they arrive. Fading them in stops a whole workflow appearing in
+   one frame inside a box that is still growing.
+
+   Not while a frame is *shutting*: on the way out those same nodes are being
+   taken to `opacity: 0` by the transition above, and a fade-in keyframe would
+   fight it and win. */
+[data-settling]:not([data-closing]) .react-flow__node[data-id^='sub:'] {
+  animation: subflowStepIn var(--motion-duration-moderate) var(--motion-easing-standard);
+}
+@keyframes subflowStepIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+/* Someone who has asked for less motion gets the jump cut, which is the honest
+   fallback: the layout is correct at both ends and only the travel is dropped. */
+@media (prefers-reduced-motion: reduce) {
+  [data-settling] .react-flow__node,
+  [data-settling] .react-flow__node[data-id^='sub:'] {
+    transition: none;
+    animation: none;
+  }
+}
+
+/* Space-hold: panning regardless of mode, so these come last and match the
+   depth of every mode rule above. */
+[data-pan-armed] .react-flow__pane,
+[data-pan-armed] .react-flow__pane.draggable {
+  cursor: grab;
+}
+[data-pan-armed] .react-flow__pane.dragging {
+  cursor: grabbing;
+}
+
+/* TipTap instructions editor. ProseMirror emits real `h2`/`ul`/`pre` elements
+   and Tailwind's preflight has already flattened those, so the WYSIWYG only
+   looks like its markdown if the block vocabulary is restyled here — on the
+   design tokens, at the 13px body size the field is set in. */
+.tiptap-instructions:focus {
+  outline: none;
+}
+.tiptap-instructions > * + * {
+  margin-top: 0.7em;
+}
+.tiptap-instructions h2 {
+  font-size: var(--t-lead);
+  font-weight: 600;
+  color: var(--ink);
+}
+.tiptap-instructions h3 {
+  font-size: var(--t-sm);
+  font-weight: 600;
+  color: var(--ink);
+}
+.tiptap-instructions ul,
+.tiptap-instructions ol {
+  padding-left: 1.4em;
+}
+.tiptap-instructions ul {
+  list-style: disc;
+}
+.tiptap-instructions ol {
+  list-style: decimal;
+}
+.tiptap-instructions li > p {
+  margin: 0;
+}
+.tiptap-instructions li > * + * {
+  margin-top: 0.35em;
+}
+.tiptap-instructions blockquote {
+  border-left: 2px solid var(--line-2);
+  padding-left: 0.8em;
+  color: var(--ink-2);
+}
+.tiptap-instructions code {
+  border-radius: 4px;
+  background: var(--nested);
+  padding: 0.1em 0.35em;
+  font-family: var(--font-mono-stack, ui-monospace, monospace);
+  font-size: 12px;
+}
+.tiptap-instructions pre {
+  overflow-x: auto;
+  border-radius: var(--r-btn);
+  background: var(--nested);
+  padding: 0.7em 0.9em;
+}
+.tiptap-instructions pre code {
+  background: none;
+  padding: 0;
+}
+.tiptap-instructions hr {
+  border: none;
+  border-top: 1px solid var(--line);
+}
+.tiptap-instructions a {
+  color: var(--brand-ink);
+  text-decoration: underline;
+}
+
+/* Find in this step (StepInspector). Drawn with the CSS Custom Highlight
+   API, so the tab's own markup is never rewritten to wrap the matches. */
+::highlight(step-find) {
+  background-color: var(--brand-soft-2);
+}
+::highlight(step-find-current) {
+  background-color: var(--brand);
+  color: #fff;
+}

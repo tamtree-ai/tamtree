@@ -1,0 +1,90 @@
+# A declarative knowledge source — the declarative tier's worked
+# reference, and the counterpart to the code-tier one in
+# `plugins/tamtree-vectorstore-qdrant/`.
+#
+# There is **no Python here and no wheel**. This file ships inside the template
+# package and installs through the normal import pipeline — secret-scanned,
+# draft-installed, slot-bound, promotion-gated. No `pip install`, no restart, no
+# operator: that is the whole claim of the declarative tier, and it is why this
+# tier is the one that works on a hosted, multi-tenant install.
+#
+# It reads the package's own fixture API (`fixture-api/tickets_api.py`), so the
+# example runs in CI with zero external credentials — the constraint every
+# example here keeps. One consequence worth knowing before you copy this: the
+# egress policy blocks private-range addresses by default, so pointing a
+# real source at 127.0.0.1 needs an instance configured to allow it. A source
+# aimed at a public vendor endpoint — which is the normal case — needs nothing.
+apiVersion: tamtree.dev/v1
+kind: KnowledgeSource
+metadata:
+  name: acme-tickets
+spec:
+  # The `source_kind` a KB's documents reference. Unique on the instance: a code
+  # plugin of the same name wins and the install is refused, never silently
+  # shadowed.
+  kind: acme-tickets
+  display_name: Acme Tickets
+  description: >-
+    Support tickets from the Acme ticketing API, indexed so the triage lead can
+    ground answers in what customers have already reported.
+
+  # ── What the user fills in ────────────────────────────────────────────────
+  # The same `ParamField` vocabulary a node's params use, so the studio renders
+  # this form through the generic ExtensionConfigForm with no source-specific
+  # frontend code. `display_options.show` and `load_options_method` work here too.
+  params:
+    - name: api_host
+      label: API host
+      type: string
+      required: true
+      default: 127.0.0.1
+      description: >-
+        Hostname of the ticket API. A SaaS-only vendor would hardcode its host
+        instead; a self-hosted one (Jira Server, GitLab, Confluence) templates it
+        exactly like this. Note that a param may not carry a **port** — the host
+        position is percent-encoded so a param cannot smuggle one, or userinfo,
+        or a path. Ports belong in the literal part of the template, as below.
+    - name: project
+      label: Project key
+      type: string
+      required: true
+      default: SUP
+      description: Only tickets in this project are indexed.
+
+  # ── The credential it needs ───────────────────────────────────────────────
+  # *Declared* here, *bound* to a real credential at install. The spec never
+  # contains a secret — a literal token in `operation.headers` is exactly what
+  # the package secret scan exists to catch.
+  credentials:
+    - type: api_key
+
+  # ── The implementation, as data ───────────────────────────────────────────
+  # Interpreted by the generic runtime. One executor serves every
+  # declarative family; there is no per-source code anywhere in this file.
+  operation:
+    # `http` rather than `https` only because this points at the local fixture.
+    # A real source pins the scheme and templates the path.
+    url: http://{param.api_host}:8099/v1/projects/{param.project}/tickets
+    method: GET
+    auth:
+      # The credential is injected here, never concatenated into the URL —
+      # a `{credential.*}` in a URL's scheme or host is refused outright, because
+      # a redirect or a typo there would exfiltrate the secret itself.
+      kind: bearer
+      credential_field: api_key
+    pagination:
+      mode: cursor
+      cursor_param: cursor
+      cursor_path: meta.next_cursor
+      page_size: 2
+      max_pages: 10
+    response:
+      format: json
+      record_path: data.items
+
+  # ── One record becomes one indexable document ─────────────────────────────
+  records:
+    id_key: id                        # stable across re-fetches, so re-ingest updates
+    embed_keys: [subject, body]       # concatenated into the indexed text
+    metadata_keys: [status, priority] # filterable; never also embedded
+    uri_key: html_url                 # a link back to the ticket in its own system

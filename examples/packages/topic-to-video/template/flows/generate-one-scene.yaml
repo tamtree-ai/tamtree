@@ -1,0 +1,108 @@
+# The loop body for flow 2 — everything that happens for ONE scene.
+#
+# A loop body is an ordinary published pipeline that starts with a Sub-workflow
+# Trigger; the Loop node in `topic-to-video-loop` runs it once per scene. The
+# graph stays a strict DAG — iteration lives in the runtime, not in a loop-back
+# edge (see https://docs.tamtree.io/user-guide/workflows/pipelines-and-crews/).
+#
+# Publish this flow BEFORE the parent can run: a Loop resolves its body's
+# published version at plan time, and installed flows arrive as drafts.
+# The README's setup section says so in order.
+apiVersion: tamtree.dev/v1
+kind: Flow
+metadata:
+  name: generate-one-scene
+  display_name: Generate one scene
+spec:
+  api_version: tamtree.dev/v1
+  flow_type: pipeline
+  nodes:
+    # The body's entry contract. The schema is optional but worth setting: a
+    # pass whose item is missing `visual_prompt` then fails at the boundary
+    # naming the field, rather than as a confusing vendor 4xx three nodes in.
+    - id: start
+      type: tamtree.subworkflow_trigger
+      position: [40.0, 160.0]
+      params:
+        input_schema:
+          type: object
+          properties:
+            title:
+              type: string
+            visual_prompt:
+              type: string
+          required: [visual_prompt, title]
+
+    # One scene, one vendor call. Identical params to flow 1's step of the same
+    # name — that is the point of the comparison: the work does not change,
+    # only what surrounds it. Here the timeout is ONE image's budget, because
+    # this step runs once per pass.
+    - id: generate_image
+      type: tamtree.http_request
+      position: [280.0, 160.0]
+      params:
+        method: POST
+        url: https://fal.run/fal-ai/flux/schnell
+        auth: credential
+        body:
+          prompt: "{{ $json['visual_prompt'] }}"
+          image_size: landscape_16_9
+      credentials:
+        api_key: fal_ai
+      settings:
+        timeout_s: 120
+        # Retries are safe *here* in a way they are not in flow 1: a retry of
+        # this step re-generates one image, not all five, so it does not re-pay
+        # for the images that already succeeded.
+        retry_on_fail: true
+        max_retries: 2
+
+    - id: fetch_image
+      type: tamtree.http_request
+      position: [520.0, 160.0]
+      params:
+        method: GET
+        url: "{{ $json['body']['images'][0]['url'] }}"
+        response_format: binary
+        output_binary_property: image
+      settings:
+        timeout_s: 120
+        retry_on_fail: true
+        max_retries: 2
+
+    # What the pass hands back to the parent. Two things happen here:
+    #
+    # 1. The image binary crosses the loop boundary. A pass's output items are
+    #    copied back wholesale, attachments included, so the parent receives
+    #    the bytes — no Asset Library round-trip is needed to *cross* the
+    #    boundary.
+    # 2. The scene's title is put back on the item. The HTTP node drops its
+    #    input's fields, so without this the parent would have to reach back
+    #    into the parent's own `split_scenes` by index — and with
+    #    `on_item_error: skip` a skipped scene shifts every later index, so
+    #    that recipe is exactly what flow 2 must not rely on. Reading it here,
+    #    inside the pass, is safe: `batch_size: 1` means this body always sees
+    #    exactly one item, so `$item` is 0.
+    #
+    # Set Fields carries attachments through unchanged, so the item leaving
+    # here has both the title and the image on it.
+    - id: label_image
+      type: tamtree.set
+      position: [760.0, 160.0]
+      params:
+        fields:
+          title: "{{ $node('start').items[$item].json['title'] }}"
+
+  connections:
+    - from_node: start
+      to_node: generate_image
+    - from_node: generate_image
+      to_node: fetch_image
+    - from_node: fetch_image
+      to_node: label_image
+
+  nodes_in_order:
+    - start
+    - generate_image
+    - fetch_image
+    - label_image

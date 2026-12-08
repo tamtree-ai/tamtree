@@ -1,0 +1,51 @@
+apiVersion: tamtree.dev/v1
+kind: Flow
+metadata:
+  name: intake
+  managed_by: code
+spec:
+  api_version: tamtree.dev/v1
+  flow_type: pipeline
+  nodes:
+  - id: ticket
+    type: tamtree.manual_trigger
+    type_version: 1
+    params: {}
+    position:
+    - 0.0
+    - 0.0
+    settings:
+      retry_on_fail: false
+      max_retries: 3
+      on_error: stop
+      timeout_s: null
+    credentials: {}
+    note: null
+  - id: sentiment
+    type: support.sentiment
+    type_version: 1
+    params:
+      text_field: body
+    position:
+    - 220.0
+    - 0.0
+    settings:
+      retry_on_fail: false
+      max_retries: 3
+      on_error: stop
+      timeout_s: null
+    credentials: {}
+    note: null
+  connections:
+  - from_node: ticket
+    from_port: main
+    to_node: sentiment
+    to_port: main
+  nodes_in_order:
+  - ticket
+  - sentiment
+  pinned_data: {}
+  settings:
+    error_flow_id: null
+    test_data_sources: {}
+  variables: []

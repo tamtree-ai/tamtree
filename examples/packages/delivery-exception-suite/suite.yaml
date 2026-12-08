@@ -1,0 +1,16 @@
+# Informative index for the delivery-exception suite (human + journey scripts).
+# NOT a platform contract — same role as support-triage-suite/suite.yaml.
+name: delivery-exception-suite
+version: 1.0.0
+source_notebook: Project 3 last-mile delivery exception notebook (not included)
+parts:
+  plugin: plugin/
+  mcp: mcp-tool/
+  template: template/
+  data: data/
+  eval: eval-suite.yaml
+data_sources:
+  - customers.db          # customers + lockers (also JSON fixtures in mcp-tool)
+  - delivery_logs.csv
+  - ground_truth.csv
+  - exception_resolution_playbook.pdf

@@ -1,0 +1,30 @@
+apiVersion: tamtree.dev/v1
+kind: Template
+metadata:
+  name: support-crew
+  version: 1.0.0
+  description: A friendly support crew — a lead agent with a triage skill and a
+    warm persona. Installs as drafts with no bindings needed; publish when ready.
+  catalog:
+    title: Support crew
+    category: customer-support
+    integrations: []
+    primitives: [crew, agent, persona, skill]
+    tags: [support, crew, quickstart]
+    summary: >-
+      A friendly support crew — a lead agent with a triage skill and a warm
+      persona, ready to install and try. Installs as a draft with no
+      bindings needed; publish when ready.
+    setup_minutes: 5
+spec:
+  requires:
+    plugins:
+      - name: tamtree-ai
+        contracts:
+          plugin: "^0.1"
+  resources:
+    - personas/friendly-support.yaml
+    - skills/escalation-basics.yaml
+    - agents/support-agent.yaml
+    - flows/support-crew.yaml
+    - evals/support-crew-tests.yaml

@@ -1,0 +1,158 @@
+# Flow 2 of 2 — "the resilient way".
+#
+# The same job as `topic-to-video`, with the expensive part moved into an
+# explicit Loop over a published body flow (`generate-one-scene`). Everything
+# from `save_image` onward is byte-for-byte the same as flow 1: the ONLY
+# difference between the two flows is that the two HTTP steps moved inside a
+# Loop. That is deliberate — it is exactly the transformation the editor's
+# "extract steps into a Loop" action performs.
+#
+# What moving them buys, concretely:
+#   - each scene gets its own step budget instead of five sharing one;
+#   - a retry re-generates one image instead of re-paying for all five;
+#   - `on_item_error: skip` lands one bad scene on the `failed` output and
+#     still ships the other four — the only per-item error tolerance in the
+#     system;
+#   - the run timeline shows passes, so progress is visible while it runs.
+#
+# What it costs: the body is a second flow that has to be published first.
+apiVersion: tamtree.dev/v1
+kind: Flow
+metadata:
+  name: topic-to-video-loop
+  display_name: Topic to video (the resilient way)
+spec:
+  api_version: tamtree.dev/v1
+  flow_type: pipeline
+  nodes:
+    - id: topic
+      type: tamtree.manual_trigger
+      position: [40.0, 160.0]
+      params: {}
+
+    - id: scenes
+      type: tamtree.extract
+      position: [280.0, 160.0]
+      params:
+        text: "{{ $json['topic'] }}"
+        schema:
+          type: object
+          properties:
+            scenes:
+              type: array
+              minItems: 5
+              maxItems: 5
+              items:
+                type: object
+                properties:
+                  scene_number:
+                    type: integer
+                    description: 1-based position of this scene in the story.
+                  title:
+                    type: string
+                    description: A short (3-6 word) title for the scene.
+                  visual_prompt:
+                    type: string
+                    description: >-
+                      A vivid, self-contained prompt describing exactly what
+                      the image for this scene should show, written for a
+                      text-to-image model — no reference to other scenes.
+                required: [scene_number, title, visual_prompt]
+                additionalProperties: false
+          required: [scenes]
+          additionalProperties: false
+
+    - id: split_scenes
+      type: tamtree.split_out
+      position: [520.0, 160.0]
+      params:
+        field: data.scenes
+        include: no_other_fields
+
+    # The explicit loop. `batch_size: 1` hands the body one scene per pass, so
+    # one pass is one image: one budget, one retry scope, one failure. The
+    # whole loop is still a single step in the run timeline — the passes are
+    # recorded beneath it — so a 25-scene run stays readable.
+    #
+    # `flow_id` names the body flow by its resource name here; on install it is
+    # rewritten to the id the body was installed under, in this workspace.
+    - id: per_scene
+      type: tamtree.loop
+      position: [760.0, 160.0]
+      params:
+        flow_id: generate-one-scene
+        mode: for_each
+        batch_size: 1
+        max_iterations: 25
+        on_item_error: skip
+
+    # From here down this flow is identical to flow 1.
+    #
+    # `{{ $json['title'] }}` works directly because the body put the title back
+    # on the item it returned. Flow 1 has to reach back into `split_scenes` by
+    # index instead; that recipe would be WRONG here, because `on_item_error:
+    # skip` can drop a scene and shift every later index.
+    - id: save_image
+      type: tamtree.save_asset
+      position: [1000.0, 160.0]
+      params:
+        name: "{{ $json['title'] }}"
+        kind: image
+        binary_property: image
+        metadata:
+          tags: [topic-to-video]
+
+    - id: load_image
+      type: tamtree.load_asset
+      position: [1240.0, 160.0]
+      params:
+        asset_id: "{{ $json['id'] }}"
+        binary_property: image
+
+    - id: slideshow
+      type: tamtree.media
+      position: [1480.0, 160.0]
+      params:
+        preset: slideshow
+        attachment: image
+        container: mp4
+        width: 1080
+        height: 1920
+        fps: 30
+        seconds_per_image: 3
+
+    - id: save_video
+      type: tamtree.save_asset
+      position: [1720.0, 160.0]
+      params:
+        name: topic-to-video-output
+        kind: video
+        binary_property: media
+        metadata:
+          tags: [topic-to-video]
+
+  connections:
+    - from_node: topic
+      to_node: scenes
+    - from_node: scenes
+      to_node: split_scenes
+    - from_node: split_scenes
+      to_node: per_scene
+    - from_node: per_scene
+      to_node: save_image
+    - from_node: save_image
+      to_node: load_image
+    - from_node: load_image
+      to_node: slideshow
+    - from_node: slideshow
+      to_node: save_video
+
+  nodes_in_order:
+    - topic
+    - scenes
+    - split_scenes
+    - per_scene
+    - save_image
+    - load_image
+    - slideshow
+    - save_video

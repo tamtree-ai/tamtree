@@ -100,7 +100,10 @@ FORK_BOMB = Payload(
 ALLOC_BOMB = Payload(
     id="alloc-bomb",
     description="exhaust memory",
-    python="x = bytearray(400 * 1024 * 1024)\nitems = []",
+    # Well past the 512 MB default `memory_mb` (RLIMIT_AS): 400 MB used to fit
+    # under it beside the interpreter, so the bomb never went off on Linux.
+    # A bytearray is zero-filled lazily, so a missing cap does not touch 2 GB.
+    python="x = bytearray(2048 * 1024 * 1024)\nitems = []",
     javascript="const a = []; while (true) { a.push(new Uint8Array(8 * 1024 * 1024)); }",
     expect="",
 )

@@ -5,6 +5,19 @@
 > This page is the contributor quickstart: the from-source product loop, the
 > gates, and plugin live-dev.
 
+## Your first contribution
+
+1. Pick an issue labelled
+   [`good first issue`](https://github.com/tamtree-ai/tamtree/labels/good%20first%20issue)
+   or [`help wanted`](https://github.com/tamtree-ai/tamtree/labels/help%20wanted),
+   and say in a comment that you are taking it. Questions about where to
+   start go to [Discussions](https://github.com/tamtree-ai/tamtree/discussions).
+2. Fork the repository, run the [product loop](#the-product-loop), make the
+   change and run the [gates](#gates).
+3. Open a pull request. On your first one, a bot comments with the
+   Contributor License Agreement: reply with the sentence it gives you, once,
+   and the check turns green. That is the whole signing step.
+
 ## Before you start
 
 - **Contributor License Agreement.** Before your first pull request can merge,

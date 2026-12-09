@@ -2471,8 +2471,8 @@ def _resolve_flow_ref(owner: str, ref: str, flows: dict[str, str]) -> str:
 def declares_kb_param(manifest: Any) -> bool:
     """Whether this node binds to a knowledge base.
 
-    Asked of the manifest rather than of a list of node names, for the reason
-    BC5 gives: `knowledge_search` and `knowledge_upsert` are the two in core
+    Asked of the manifest rather than of a list of node names, because core
+    names no vendor or plugin: `knowledge_search` and `knowledge_upsert` are the two in core
     today, and a plugin node that binds a KB must travel in a package without
     this module having heard of it. A `kb_id` param is the binding, so a param
     named `kb_id` is the question.

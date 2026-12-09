@@ -7,11 +7,12 @@ named connection per workspace, with its credential in the store and its
 vendor-specific settings in `params`.
 
 **`provider` carries no CHECK constraint and no enumerating comment**, and that
-is the whole point rather than an oversight. An earlier draft of this plan wrote
-`provider text NOT NULL, -- 'qdrant' | 'pinecone' | 'milvus'`, which is a schema
-change per new vendor — precisely the failure mode BC5 exists to prevent — and
-which had already drifted before anyone shipped it (OpenSearch was missing from
-the comment while the same plan added the adapter). Validity is a **registry
+is the whole point rather than an oversight. An earlier draft of this plan
+wrote `provider text NOT NULL, -- 'qdrant' | 'pinecone' | 'milvus'`, which is a
+schema change per new vendor — precisely the failure mode that keeping vendor
+names out of core exists to prevent — and which had already drifted before
+anyone shipped it (OpenSearch was missing from the comment while the same plan
+added the adapter). Validity is a **registry
 lookup in the API layer**: an unknown provider is a 422 listing what is
 registered. A migration must never need editing because someone installed a
 plugin.
@@ -47,7 +48,7 @@ def upgrade() -> None:
           id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
           workspace_id uuid NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
           name text NOT NULL,
-          -- Validated against the plugin registry at write time (D-K12/BC5).
+          -- Validated against the plugin registry at write time.
           provider text NOT NULL,
           -- NULL for a store that needs no credential — a local container on a
           -- trusted network is a real deployment, and requiring a placeholder

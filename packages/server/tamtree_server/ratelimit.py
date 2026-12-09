@@ -1,7 +1,6 @@
 """Per-key rate limits (follow-through) — enforce the `api_keys`
 `rate_limit_rpm` / `daily_quota` / `max_concurrency` columns on the `/v1`
-surface (they have existed since migration 0002 but were never enforced; the
- session note assigned enforcement here).
+surface (they have existed since migration 0002 but were never enforced).
 
 Counters live in Redis: fixed one-minute and one-day windows keyed by the UTC
 clock (`INCR` + `EXPIRE`), and an in-flight gauge for concurrency with a

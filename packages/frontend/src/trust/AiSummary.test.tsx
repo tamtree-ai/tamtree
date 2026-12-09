@@ -447,7 +447,7 @@ describe('AiSummary ask chips', () => {
     expect(openAsk).toHaveBeenCalledTimes(4);
   });
 
-  // R2-F-002: the chip used to be a hardcoded "Which 4 went out unchecked?"
+  // The chip used to be a hardcoded "Which 4 went out unchecked?"
   // pasted from the mockup, which could disagree with the page's own live
   // `detector_errors` figure. It's bound to that stat now.
   it('tracks the live detector_errors count, not a hardcoded 4', async () => {

@@ -1,7 +1,7 @@
 [project]
 name = "tamtree-testkit"
 version = "0.1.0.dev0"
-description = "Tamtree test harness (DP-C): run a flow against an ephemeral engine with scripted fake models"
+description = "Tamtree test harness: run a flow against an ephemeral engine with scripted fake models"
 requires-python = ">=3.12"
 license = "FSL-1.1-ALv2"
 dependencies = [

@@ -22,7 +22,7 @@ caller's `k`, filters and threshold over its defaults, and flattening the
 provider's payload into the shape the HTTP API, the agent tool and the flow node
 all read.
 
-**The chunk_ids capture is BC1-grade.** The groundedness guardrail consumes the
+**The chunk_ids capture is a compatibility contract.** The groundedness guardrail consumes the
 per-step chunk_ids the tool result carries, so `RetrievalResult.chunk_ids` is
 part of a live contract rather than a convenience: it is the ids of the ranked
 hits, in rank order, after the score floor is applied — exactly the set the

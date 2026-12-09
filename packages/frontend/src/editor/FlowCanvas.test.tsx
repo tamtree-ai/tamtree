@@ -1200,7 +1200,7 @@ describe('FlowCanvas undo/redo', () => {
     expect(redoButton).toBeDisabled();
   });
 
-  /* R3-F-001: React double-invokes state updater functions under StrictMode.
+  /* React double-invokes state updater functions under StrictMode.
      `appendAfter` used to mint its node id inside `setNodes` and call
      `setEdges` from within that updater — the second (kept) pass minted a
      different id than the first (discarded) pass's edge pointed at, leaving
@@ -1208,7 +1208,7 @@ describe('FlowCanvas undo/redo', () => {
      server-side. This reproduces the double-invoke under StrictMode and
      asserts every connection resolves to a node that is actually on the
      canvas. */
-  it('click-add after a selection leaves no dangling edge under StrictMode (R3-F-001)', async () => {
+  it('click-add after a selection leaves no dangling edge under StrictMode', async () => {
     stubResizeObserver();
     const drafts: FlowDefinition[] = [];
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });

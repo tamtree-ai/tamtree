@@ -258,7 +258,7 @@ function SkillCard({
       /* A version is news only once there is a second one: `v1` on every
          card was a repeated mark (the Flows card's `v0` rule). */
       badge={skill.version > 1 ? <Identifier>v{skill.version}</Identifier> : undefined}
-      // R2-F-012/R3-F-008: omit the slot rather than fill it with "No
+      // Omit the slot rather than fill it with "No
       // description yet" — `EntityCard` already renders nothing when
       // `description` is falsy.
       description={skill.description}

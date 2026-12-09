@@ -291,7 +291,7 @@ packages = ["src/__PKG__"]
 
 
 _TAMTREE_YAML = """\
-# A code-first Tamtree project (DP-B). `tamtree compile` imports each build
+# A code-first Tamtree project. `tamtree compile` imports each build
 # target's entrypoint, compiles the returned Pipeline/Crew builder to canonical
 # resource YAML, and writes it under dist/ in Git-sync layout. Deploy only the
 # compiled artifacts with `tamtree push --dir dist`.
@@ -388,7 +388,7 @@ spec:
 _CREW_README = """\
 # __NAME__
 
-A code-first Tamtree crew (DP-B). Author agents and wiring in typed Python under
+A code-first Tamtree crew. Author agents and wiring in typed Python under
 `src/__PKG__/`, then compile to canonical resource YAML — the same artifact the
 studio canvas produces, validated the same way.
 
@@ -412,5 +412,5 @@ canvas.
 - `src/__PKG__/crew.py` — `build()` returns the `Crew` builder.
 - `tamtree.yaml` — build targets (entrypoint → compiled flow name).
 - `dist/` — compiled YAML (committed, determinism-gated).
-- `tests/` — testkit tests (DP-C).
+- `tests/` — testkit tests.
 """

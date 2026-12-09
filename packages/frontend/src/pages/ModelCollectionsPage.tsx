@@ -304,7 +304,7 @@ export function ModelCollectionsPage() {
               className="min-h-0"
               title={collection.name}
               badge={<Identifier>{collection.slug}</Identifier>}
-              /* R2-F-012: omit an empty description rather than say so. */
+              /* Omit an empty description rather than say so. */
               description={collection.description}
               chips={collectionChips(collection).map((chip) => (
                 <CountChip key={chip.label} count={chip.count} label={chip.label} tone={chip.tone} />

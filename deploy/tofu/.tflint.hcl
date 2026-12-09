@@ -1,4 +1,4 @@
-// tflint configuration for deploy/tofu (P6.1). Shared by every module and
+// tflint configuration for deploy/tofu. Shared by every module and
 // stack: CI runs `tflint --recursive` from this directory.
 
 tflint {

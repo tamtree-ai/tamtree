@@ -11,7 +11,7 @@
 # way in. (The `/v1` eval surface is deliberately read + run only — there is no
 # create endpoint)
 name: support-triage
-description: Deterministic sentiment cases for the support-triage journey (DP-C/E2).
+description: Deterministic sentiment cases for the support-triage journey.
 cases:
   - name: angry refund request
     input:

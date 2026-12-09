@@ -569,7 +569,7 @@ export function ImportWizard({
         isOpen
         onClose={onClose}
         title="Template installed"
-        // R2-F-011/R3-F-007: a pipeline test-runs as a draft — publish gates
+        // A pipeline test-runs as a draft — publish gates
         // triggers and production chat, not test runs.
         description="Everything arrived as drafts — you can test them right away. Publish to turn on triggers and production chat."
         footer={

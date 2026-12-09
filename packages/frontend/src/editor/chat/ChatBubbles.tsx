@@ -622,7 +622,7 @@ export function OpenItemsList({
   );
 }
 
-/** R2-F-010: the three trace event types whose "summary" can be raw JSON —
+/** The three trace event types whose "summary" can be raw JSON —
  *  `_observe_summary` (packages/ai/tamtree_ai/events.py) falls back to
  *  `json.dumps` for any tool result that isn't already a string, which is
  *  exactly what a todo-list tool returns. Collapsing these behind an opt-in

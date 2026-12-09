@@ -1361,7 +1361,7 @@ _ROLLUP_FLOW_RUN_COUNTS = (
     f" WHERE d.workspace_id = :ws AND d.day >= {_PREV_START} AND {{day_scope}}"
 )
 
-# R2-F-009/R3-F-006: `avg_ms` used to be a plain mean over *every* terminal
+# `avg_ms` used to be a plain mean over *every* terminal
 # run in the window — failed, cancelled, and any run that sat parked in a
 # Wait step or on human-in-the-loop approval, whose wall-clock duration has
 # nothing to do with how long the workflow's own steps took. One HiL run left

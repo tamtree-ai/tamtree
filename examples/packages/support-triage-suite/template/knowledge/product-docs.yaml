@@ -6,6 +6,6 @@ metadata:
 spec:
   description: >-
     Product help-center articles the triage lead grounds answers in. Config only
-    — no documents ship in the package (§17.9); add your own after installing and
+    — no documents ship in the package; add your own after installing and
     ingest them from the Knowledge page. Bound to the `product-docs` slot.
   retriever_top_k: 5

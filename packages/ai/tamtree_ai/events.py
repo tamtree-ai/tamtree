@@ -980,7 +980,7 @@ class CrewEventEmitter:
                 cost_usd=float(cost),
                 duration_ms=call.duration_ms,
                 payload_ref=payload_ref,
-                # F-T6-2: so the trace draws it inside the delegation, beside
+                # So the trace draws it inside the delegation, beside
                 # the member's tool calls.
                 delegation_id=delegation.delegation_id if delegation is not None else None,
             )

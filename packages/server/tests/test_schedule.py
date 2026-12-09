@@ -34,7 +34,7 @@ from tamtree_server.runstore import PostgresRunStore
 from tamtree_server.v1 import V1Deps
 from temporalio.client import ScheduleOverlapPolicy
 from temporalio.contrib.pydantic import pydantic_data_converter
-from temporalio.service import RPCError
+from temporalio.service import RPCError, RPCStatusCode
 from temporalio.testing import WorkflowEnvironment
 
 CSRF = {"X-Tamtree-Client": "studio"}
@@ -409,11 +409,20 @@ async def test_preview_asks_temporal_and_leaves_nothing_behind(
     assert runs == sorted(runs)
     assert all((t.hour, t.minute) == (4, 0) and t.weekday() < 5 for t in runs)
 
-    leftover = [
-        s.id
-        async for s in await temporal_env.client.list_schedules()
-        if s.id.startswith("tamtree-preview-")
-    ]
+    # The listing is Temporal's visibility store, which can still show a
+    # schedule for a moment after its delete; `describe` reads the schedule
+    # itself, so each preview schedule listed must already be gone there.
+    leftover = []
+    async for listed in await temporal_env.client.list_schedules():
+        if not listed.id.startswith("tamtree-preview-"):
+            continue
+        try:
+            await temporal_env.client.get_schedule_handle(listed.id).describe()
+        except RPCError as error:
+            if error.status == RPCStatusCode.NOT_FOUND:
+                continue
+            raise
+        leftover.append(listed.id)
     assert leftover == []
     flow = (await api.get(f"/api/flows/{flow_id}")).json()
     assert flow["is_active"] is False

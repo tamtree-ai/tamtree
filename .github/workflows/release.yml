@@ -132,7 +132,7 @@ jobs:
           printf 'TAMTREE_ROOT_KEY=check\nTAMTREE_JWT_SECRET=check\n' >> .env
           docker compose config -q
           docker compose -f docker-compose.yml -f docker-compose.scale.yml config -q
-          image="$(docker compose config --images | grep '/tamtree:')"
+          image="$(docker compose config --images | grep '/tamtree:' | sort -u)"
           test "$image" = "${{ steps.repo.outputs.image }}:${{ steps.version.outputs.version }}"
           echo "bundle runs $image"
 

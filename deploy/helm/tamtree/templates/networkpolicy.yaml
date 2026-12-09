@@ -1,4 +1,4 @@
-{{/* P5.2 — network posture, off by default.
+{{/* Network posture, off by default.
 
      Each rule below names the architectural invariant it encodes. The policy is
      short because the architecture is: Tamtree services never call each other

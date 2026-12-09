@@ -147,7 +147,7 @@ export const putJudgeProfile = (profileName: string | null) =>
   });
 
 /**
- * B4-1 (R2-F-002/R3-F-005): true when the judge profile can't produce a real
+ * True when the judge profile can't produce a real
  * verdict — unset, naming a profile that no longer exists, or a `fake`
  * provider (the dev seed's `FakeModel (dev)`, `seed.py:47`). `_judge`
  * (`packages/guardrails/tamtree_guardrails/judges.py`) raises on exactly this

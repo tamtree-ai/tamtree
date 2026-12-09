@@ -842,7 +842,7 @@ describe('loopLint (Loop)', () => {
   });
 });
 
-describe('ifBranchLint (R3-F-010 / R3-F-002)', () => {
+describe('ifBranchLint', () => {
   const IF = (id = 'if') => n(id, 'tamtree.if', 'action');
   const edge = (source: string, sourceHandle: string) => ({ source, sourceHandle });
 
@@ -858,7 +858,7 @@ describe('ifBranchLint (R3-F-010 / R3-F-002)', () => {
     ]);
   });
 
-  it('warns only on the branch click-add left orphaned (R3-F-002)', () => {
+  it('warns only on the branch click-add left orphaned', () => {
     const issues = ifBranchLint([IF()], [edge('if', 'out-true')]);
     expect(issues).toEqual([
       { nodeId: 'if', message: IF_LINT_COPY.unusedBranch('false'), severity: 'warning' },

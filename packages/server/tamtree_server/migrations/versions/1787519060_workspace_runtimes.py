@@ -85,7 +85,7 @@ def upgrade() -> None:
             'requested',      -- the row exists; nothing is provisioned yet
             'provisioning',   -- the reconciler is creating or rolling the pod
             'ready',          -- serving, contract known, isolation floor met
-            'sleeping',       -- scaled to zero, wakeable (D-RT1 idle window)
+            'sleeping',       -- scaled to zero, wakeable (idle window below)
             'unhealthy',      -- provisioned but failing health or below floor
             'deprovisioning', -- tearing down; the row leaves when it is gone
             'failed'          -- terminal; an operator has to look
@@ -94,28 +94,28 @@ def upgrade() -> None:
           -- Never a stack trace and never tenant data: this string is rendered
           -- to a workspace admin who cannot see the cluster.
           status_reason text,
-          -- gRPC target for edge ⑦ (`dns:///host:port`). Null until the
+          -- gRPC target for the runtime agent (`dns:///host:port`). Null until the
           -- reconciler has something that answers.
           endpoint text,
-          -- The **major** the agent last advertised (§17.6 handshake). Stored
+          -- The **major** the agent last advertised (handshake). Stored
           -- so admission can refuse a runtime this build does not speak to
           -- without opening a channel to find out.
           contract_version integer,
           agent_version text,
           -- Which image is actually running, by digest — the answer to "was the
-          -- escape fix rolled out to this tenant" (REM-4).
+          -- escape fix rolled out to this tenant".
           image_digest text,
-          -- The last `IsolationReport` (§17.6 Health), verbatim. Read as
-          -- SEC-D3's condition (c); the floor itself is defined in code, so
+          -- The last `IsolationReport` (Health), verbatim. Read as
+          -- the isolation floor check; the floor itself is defined in code, so
           -- tightening it re-evaluates existing rows instead of migrating them.
           isolation jsonb,
-          -- D-RT4 defaults: 1 CPU / 1 GB / 5 min. Per-workspace because the
+          -- Defaults: 1 CPU / 1 GB / 5 min. Per-workspace because the
           -- max is a workspace toggle, and because a plan change must not be a
           -- redeploy.
           cpu_millis integer NOT NULL DEFAULT 1000,
           memory_mb integer NOT NULL DEFAULT 1024,
           max_timeout_s integer NOT NULL DEFAULT 300,
-          -- D-RT1: idle seconds before the pod is scaled to zero. 5 min default,
+          -- Idle seconds before the pod is scaled to zero. 5 min default,
           -- per-workspace override, which is the entire decision made settable
           -- rather than argued about.
           idle_gc_seconds integer NOT NULL DEFAULT 300,

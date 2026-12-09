@@ -553,7 +553,7 @@ export function TranscriptMessage({
           </p>
           {call.args && (
             // Pretty-printed, a two-field object is already five lines: six
-            // keeps a short call whole (F-T6-3).
+            // keeps a short call whole.
             <ExpandableText className="mt-1 font-mono" lines={6} text={call.args} />
           )}
         </div>
@@ -753,7 +753,7 @@ export function ArgumentsBlock({ text }: { text: string }) {
   return (
     <div className="mb-2 mt-1">
       <p className="text-xs font-semibold uppercase tracking-wide text-ink-3">Asked with</p>
-      {/* Pretty-printed, so six lines: a short object reads whole (F-T6-3). */}
+      {/* Pretty-printed, so six lines: a short object reads whole. */}
       <ExpandableText
         className="font-mono text-xs text-ink-2"
         lines={6}

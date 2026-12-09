@@ -265,7 +265,7 @@ describe('applyRunEvent', () => {
     expect(progress.messages.at(-1)).toMatchObject({ type: 'user', content: 'ORD-42' });
   });
 
-  // R2-F-003: the chat panels append an `optimistic-…` user bubble locally
+  // The chat panels append an `optimistic-…` user bubble locally
   // before the server echoes the same turn back over SSE as `human_message`.
   it('replaces a matching optimistic user bubble instead of appending a second one', () => {
     const withOptimistic: RunProgress = {

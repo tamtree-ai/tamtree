@@ -1,10 +1,10 @@
 """`local_volume` — index files from a folder mounted on the server.
 
 **Core, not a plugin, and deliberately so.** Reading a mounted filesystem names
-no vendor, so BC5 does not push it out; and its security gating is a platform
-decision that must not be delegated to a third party — deciding which path
-escapes are acceptable is exactly the judgement a plugin should never be making
-on the platform's behalf.
+no vendor, so the no-vendors-in-core rule does not push it out; and its
+security gating is a platform decision that must not be delegated to a third
+party — deciding which path escapes are acceptable is exactly the judgement a
+plugin should never be making on the platform's behalf.
 
 The gate is one env var, `TAMTREE_KB_VOLUME_ROOTS`: colon-separated absolute
 directories this server may read. Unset or empty, the source **does not

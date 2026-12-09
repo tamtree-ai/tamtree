@@ -1,5 +1,5 @@
 {{- /*
-P4.3: the same alert rules the Compose profile uses, as a PrometheusRule.
+The same alert rules the Compose profile uses, as a PrometheusRule.
 Shipped once in deploy/monitoring/alerts/ and mirrored into files/ because Helm
 cannot read outside the chart directory; `make monitoring-sync-check` fails if
 the two drift.

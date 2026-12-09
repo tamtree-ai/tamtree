@@ -10,7 +10,7 @@ metadata:
     — no custom plugin or MCP tool needed, since the notebook does nothing
     beyond retrieval + chat. Ships zero credentials and zero data; every
     external dependency is a slot, and the manual itself is never in the
-    package (§17.9 — also the copyright-safe answer, since the Merck Manual is
+    package (also the copyright-safe answer, since the Merck Manual is
     a proprietary reference).
   license: Apache-2.0
   publisher: tamtree-examples

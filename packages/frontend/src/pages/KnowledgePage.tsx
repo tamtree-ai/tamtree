@@ -377,7 +377,7 @@ export function KnowledgePage() {
               className="min-h-0"
               title={kb.name}
               badge={kb.status === 'draft' ? <Badge tone="warn">Draft</Badge> : undefined}
-              /* R2-F-012: omit an empty description rather than say so. */
+              /* Omit an empty description rather than say so. */
               description={kb.status === 'draft' ? kbDraftSummary(kb) : kb.description}
               chips={
                 <>

@@ -1,5 +1,5 @@
 {{- /*
-P4.3: integrate with kube-prometheus-stack rather than bundling a stack (D-DI8).
+Integrate with kube-prometheus-stack rather than bundling a stack.
 A chart that ships its own Prometheus fights the one the cluster already has.
 
 Doubly gated on purpose: the toggle AND the CRD. Without the CRD check, `helm

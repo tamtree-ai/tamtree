@@ -6,7 +6,7 @@ component *reports* what it actually loaded, so convergence is proven by
 comparing two hashes rather than assumed from a successful deploy.
 
 **Neither table has `workspace_id`, and that is deliberate** — every other
-DP-G/ table has one, so a reviewer will look for it here. Plugins are a
+plugin table has one, so a reviewer will look for it here. Plugins are a
 property of the *deployment*, not of a tenant (code is installed at
 image build and loaded at boot, for every workspace at once), so a
 workspace-scoped desired state would be a claim the deployment cannot honour.

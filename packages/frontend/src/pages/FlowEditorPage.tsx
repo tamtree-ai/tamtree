@@ -167,7 +167,7 @@ import { listModelProfiles } from '../lib/models';
 import { listPolicies } from '../lib/policies';
 import { starterDefinitionFor } from './FlowsPage';
 
-/** R2-F-007/R3-F-004: the editor title was read-only, so the only way to
+/** The editor title was read-only, so the only way to
  *  rename a flow was the settings-error-handler dialog or an out-of-band API
  *  call. Click to edit; Enter/blur commits a real change, Escape reverts. */
 function EditableFlowName({
@@ -338,7 +338,7 @@ export function FlowEditorPage() {
   });
   const flowQuery = useQuery({ queryKey: ['flow', id], queryFn: () => getFlow(id) });
 
-  // B4-1 (R2-F-002/R3-F-005): the same query keys the Trust page's
+  // The same query keys the Trust page's
   // UnusableJudgeBanner/RuleGroups read, so mounting these costs no extra
   // round trip when the workspace has already visited /trust this session.
   const judgeQuery = useQuery({ queryKey: ['guardrail-judge-profile'], queryFn: getJudgeProfile });

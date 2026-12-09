@@ -115,7 +115,7 @@ class NeighborSearchable(Protocol):
     `VectorStoreAdapter`.** That Protocol is `runtime_checkable` and the registry
     refuses anything that does not satisfy it, so a new member is not additive at
     all — it would reject every already-installed adapter at boot, which is the
-    trap BC4 exists to prevent. (Verified rather than assumed: adding it there
+    trap the additive-only rule exists to prevent. (Verified rather than assumed: adding it there
     first made four registry tests fail with "missing: get_neighbors".)
 
     So neighbour expansion is asked for with `isinstance(adapter,

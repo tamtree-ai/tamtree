@@ -1,7 +1,7 @@
 [project]
 name = "tamtree-authoring"
 version = "0.1.0.dev0"
-description = "Tamtree code-first authoring SDK (DP-B): typed builders that compile to canonical §17.10 FlowDefinition YAML"
+description = "Tamtree code-first authoring SDK: typed builders that compile to canonical FlowDefinition YAML"
 requires-python = ">=3.12"
 license = "FSL-1.1-ALv2"
 # Depends on the engine for the single validation function

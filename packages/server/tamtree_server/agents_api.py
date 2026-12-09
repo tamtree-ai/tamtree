@@ -1023,7 +1023,7 @@ _ROLLUP_RUN_WINDOW_COUNTS = (
     f" WHERE workspace_id = :ws AND day >= {_PREV_START}"
 )
 
-# R2-F-009/R3-F-006: median of succeeded runs, not a mean over every terminal
+# Median of succeeded runs, not a mean over every terminal
 # run — see the matching comment on `studio._ROLLUP_FLOW_MEDIAN_RUN`, which
 # this mirrors. A failed run's wall-clock time and a run parked on
 # human-in-the-loop approval both used to drag this figure around; neither

@@ -37,10 +37,10 @@ const CARDS: { kind: WorkflowKind; title: string; blurb: string }[] = [
   },
 ];
 
-/** R2-F-006/R3-F-003: every workflow used to start life as a hardcoded
+/** Every workflow used to start life as a hardcoded
  *  "Untitled workflow", which is what filled the listing with indistinguishable
  *  rows. A type-based default at least says what it is until the author
- *  renames it — and renaming is now possible (R2-F-007/R3-F-004). */
+ *  renames it — and renaming is now possible. */
 /** The folder picker's "No folder" value — Radix Select refuses `''`. */
 const UNFILED = 'unfiled';
 
@@ -237,7 +237,7 @@ export function NewWorkflowDialog({
         </div>
         <div className="flex items-center gap-2 border-t border-line px-5 py-3">
           {/* Starts as a draft: publish gates triggers and production chat, not
-              test runs (R2-F-011/R3-F-007). Kept to one short line. */}
+              test runs. Kept to one short line. */}
           <p className="hidden text-sm text-ink-3 sm:block">Starts as a draft you can test now.</p>
           <span className="ml-auto" />
           <Button variant="ghost" size="sm" type="button" onClick={onClose}>

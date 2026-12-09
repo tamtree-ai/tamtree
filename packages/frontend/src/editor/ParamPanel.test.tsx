@@ -1099,7 +1099,7 @@ describe('json param commit', () => {
     expect(parseJsonParam('{{ $json["total"] }}')).toBe('{{ $json["total"] }}');
   });
 
-  // R3-F-013: blur-only commit dropped edits on any save path that doesn't
+  // Blur-only commit dropped edits on any save path that doesn't
   // blur the textarea first (⌘S, a programmatic submit). Valid JSON now
   // commits as it's typed; blur remains the fallback for a string mid-edit.
   it('commits valid JSON as it is typed, not only on blur', () => {

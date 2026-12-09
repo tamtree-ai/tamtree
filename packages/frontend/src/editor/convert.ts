@@ -247,7 +247,7 @@ export function graphToFlow(
   edges: Edge[],
   previous: FlowDefinition,
   pinnedData?: PinnedData,
-  // R3-F-001 belt-and-braces: a graph edit bug (or any future one shaped like
+  // Belt-and-braces: a graph edit bug (or any future one shaped like
   // it) can leave an edge pointing at a node that isn't on the canvas. That
   // used to reach the server as a connection to an unknown node, failing Save
   // outright. Dropping it here instead turns a hard failure into a recoverable

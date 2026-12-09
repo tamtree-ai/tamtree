@@ -1921,11 +1921,11 @@ class ConversationQueueSweepInput(BaseModel):
 
 
 class StrandedRunSweepInput(BaseModel):
-    """`StrandedRunSweepWorkflow` argument (tamtree-system, architecture review
-     /). A run row is committed `queued` and *then* its workflow is
-    started; the two cannot be atomic. When the start fails (Temporal down, the
-    API pod killed between the two), the row stays `queued` forever and holds
-    one of the workspace's concurrency slots. A row older than
+    """`StrandedRunSweepWorkflow` argument (tamtree-system queue). A run row is
+    committed `queued` and *then* its workflow is started; the two cannot
+    be atomic. When the start fails (Temporal down, the API pod killed
+    between the two), the row stays `queued` forever and holds one of the
+    workspace's concurrency slots. A row older than
     `stranded_after_s` with no workflow behind it is failed, which frees the
     slot. `limit` bounds each tick."""
 

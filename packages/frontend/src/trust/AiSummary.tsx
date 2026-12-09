@@ -60,7 +60,7 @@ export interface AiSummaryProps {
 // keeping them static here is fine; real suggested-question generation is
 //  in the Ask sidebar.
 //
-// R2-F-002: the mockup's third chip ("Which 4 went out unchecked?") was a
+// The mockup's third chip ("Which 4 went out unchecked?") was a
 // pasted-verbatim count that could disagree with the page's own live number —
 // see `askChipsFor` below, which binds it to `stats.detector_errors` instead
 // (or drops the chip rather than ship a hardcoded count next to a live one).

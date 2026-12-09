@@ -428,7 +428,7 @@ describe('graphToFlow guard: synthetic nodes never serialize', () => {
   });
 });
 
-describe('graphToFlow dangling-connection sanitize (R3-F-001)', () => {
+describe('graphToFlow dangling-connection sanitize', () => {
   it('drops a connection whose target is not a node on the canvas', () => {
     const base = definition({
       nodes: [node('trigger_1', 'tamtree.manual_trigger'), node('set_4', 'tamtree.noop')],

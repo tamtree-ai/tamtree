@@ -546,7 +546,7 @@ services:
   # published `tamtree-runtime-proto` stubs into it. Before 2026-08-31 it did
   # not, and a Code step here failed with a refusal naming the missing extra —
   # never a silent fall back to the worker's own sandbox, which is the one
-  # outcome SEC-D3 forbids. That refusal is still the behaviour if the extra is
+  # outcome the isolation rules forbid. That refusal is still the behaviour if the extra is
   # ever absent; it is simply no longer the behaviour by default.
   app-runtime:
     image: ${TAMTREE_APP_RUNTIME_IMAGE:-tamtree-runtime-agent:dev}
@@ -568,7 +568,7 @@ services:
       - ALL
     read_only: true
     tmpfs:
-      # The per-invocation work dir (SEC-D1 makes a fresh one per execution and
+      # The per-invocation work dir (the sandbox makes a fresh one per execution and
       # deletes it after); `exec` because a code step may write and run a file
       # inside its own scratch.
       - /tmp:exec,mode=1777

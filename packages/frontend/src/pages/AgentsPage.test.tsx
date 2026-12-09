@@ -290,7 +290,7 @@ describe('AgentsPage', () => {
     expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy();
   });
 
-  // R2-F-012/R3-F-008: the description slot is omitted entirely for an agent
+  // The description slot is omitted entirely for an agent
   // with none, rather than filled with "No description yet" filler.
   it('omits the description slot for an agent with none, and omits the sparkline/workflow chip with no runs', async () => {
     stubApi({

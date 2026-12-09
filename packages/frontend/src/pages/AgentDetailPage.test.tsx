@@ -982,7 +982,7 @@ describe('AgentDetailPage', () => {
       expect(screen.getByRole('button', { name: 'Save' })).toBeTruthy();
     });
 
-    // R2-F-008 residue: "Add policy — 0 available" was an unexplained dead
+    // "Add policy — 0 available" was an unexplained dead
     // end when the workspace has no optional policies at all yet.
     it('explains where optional policies come from when none exist yet', async () => {
       stubApi();

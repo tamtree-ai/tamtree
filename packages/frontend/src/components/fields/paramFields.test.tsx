@@ -38,7 +38,7 @@ describe('SelectControl empty option values', () => {
   });
 });
 
-describe('JsonControl (R3-F-013)', () => {
+describe('JsonControl', () => {
   it('resyncs from a value-prop change while unfocused', () => {
     const { rerender, textarea } = renderControl({ a: 1 });
     expect(textarea().value).toBe(JSON.stringify({ a: 1 }, null, 2));

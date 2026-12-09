@@ -45,6 +45,15 @@ jobs:
       # Stdlib + git only: no uv sync, so this stays a seconds-long job.
       - run: python3 scripts/check_migrations_append_only.py
 
+  published-text:
+    name: edition boundary + internal references
+    runs-on: ubuntu-latest
+    # Stdlib + git only, like the migration check: seconds, no uv sync.
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 scripts/check_edition_boundary.py
+      - run: python3 scripts/check_internal_refs.py
+
   python-tests:
     name: pytest ${{ matrix.package }} (cov >= ${{ matrix.cov }}%)
     runs-on: ubuntu-latest

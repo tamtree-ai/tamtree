@@ -66,9 +66,9 @@ describe('NewWorkflowDialog', () => {
     expect(onBrowseTemplates).toHaveBeenCalledTimes(1);
   });
 
-  // R2-F-006/R3-F-003: every workflow used to be created as "Untitled
+  // Every workflow used to be created as "Untitled
   // workflow" with no way to name it up front.
-  describe('naming (R2-F-006/R3-F-003)', () => {
+  describe('naming', () => {
     it('prefills a type-based default name', () => {
       setup({ kind: 'pipeline' });
       expect(screen.getByLabelText('Name')).toHaveValue('New pipeline');

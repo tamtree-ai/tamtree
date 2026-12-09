@@ -282,7 +282,7 @@ function AgentCard({
       /* A version is news once there is a second one: `v1` on every card was
          a repeated mark. */
       badge={agent.version > 1 ? <Identifier>v{agent.version}</Identifier> : undefined}
-      // R2-F-012/R3-F-008: omit the slot rather than fill it with "No
+      // Omit the slot rather than fill it with "No
       // description yet" — `EntityCard` already renders nothing when
       // `description` is falsy.
       description={agent.description}
@@ -496,7 +496,7 @@ function AgentsStatStrip({
         detail={totals ? `${nf.format(totals.runs_prev)} in the previous 7 days` : fallbackDetail}
       />
       <StatTile
-        // R2-F-009/R3-F-006: mirrors the flows listing's stat strip — median
+        // Mirrors the flows listing's stat strip — median
         // of succeeded runs, not a mean over every terminal run.
         label={
           <span title="Median duration of succeeded runs in the window. Failed, cancelled, and still-running runs are excluded.">

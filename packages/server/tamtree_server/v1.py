@@ -2117,7 +2117,7 @@ async def _admit_chat_run(
     trigger. Shared by a turn that starts now and one queued behind the
     running turn: both are new runs, so both pass the same gates. Returns the
     run id and the version it is pinned to."""
-    # B4-5/R2-F-005: Studio's Try-it chat runs the *draft*, as the pipeline
+    # Studio's Try-it chat runs the *draft*, as the pipeline
     # editor's test-run does — published or not. The builder is testing
     # what the editor shows; running the published snapshot instead made every
     # edit after the first publish invisible to Try-it (an unpinned draft agent

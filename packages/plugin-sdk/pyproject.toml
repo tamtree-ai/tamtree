@@ -9,7 +9,7 @@ name = "tamtree-plugin-sdk"
 # version line on the same artifact would be a number nobody maintains and
 # everybody reads. It moved here from `tamtree-kernel` with the contract.
 dynamic = ["version"]
-description = "Tamtree plugin contract: extension Protocols, manifest schema, contract-test bases (§20.5)"
+description = "Tamtree plugin contract: extension Protocols, manifest schema, contract-test bases"
 readme = "README.md"
 requires-python = ">=3.12"
 license = "Apache-2.0"

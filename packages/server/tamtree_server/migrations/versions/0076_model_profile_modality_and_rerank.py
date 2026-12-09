@@ -20,7 +20,7 @@ pick time — and its owner can relabel it.
 
 **`knowledge_bases.rerank_profile` / `rerank_top_n`** (both NULL) carry the
 per-KB re-ranking defaults for 5.2. NULL means "no re-ranking", which is the
-behaviour every existing KB has, so BC1 holds by construction rather than by
+behaviour every existing KB has, so existing KBs behave unchanged by construction rather than by
 argument: a KB with an untouched config runs exactly the pipeline it ran before.
 
 Additive throughout: two new nullable columns and one new column with a

@@ -1,4 +1,4 @@
-{{/* P5.2 — one PodDisruptionBudget per multi-replica Tamtree Deployment.
+{{/* One PodDisruptionBudget per multi-replica Tamtree Deployment.
 
      Single-replica Deployments are skipped on purpose. `maxUnavailable: 1` on a
      one-replica Deployment permits the eviction it was meant to prevent, and

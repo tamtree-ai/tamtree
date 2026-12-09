@@ -10,7 +10,7 @@
 - an unmet plugin requirement fails install with a clear error naming it;
 - every `examples/templates/*` package imports cleanly, and every
   `examples/packages/*/template` parses (the gallery corpus is
-  CI-exercised, per the roadmap accept line).
+  CI-exercised).
 """
 
 import base64

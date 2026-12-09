@@ -447,7 +447,7 @@ describe('AgentTracePanel', () => {
       expect(group).not.toContainElement(screen.getByText('Found it.'));
     });
 
-    it('nests the member’s model calls with its tool calls (F-T6-2)', () => {
+    it('nests the member’s model calls with its tool calls', () => {
       const call = event({
         event: 'llm_call',
         seq: 2,
@@ -580,7 +580,7 @@ describe('AgentTracePanel tool calls (crew-trace-readable)', () => {
     expect(screen.getAllByText('Asked with')).toHaveLength(2);
   });
 
-  it('shows a short nested argument object whole, with no Show more (F-T6-3)', () => {
+  it('shows a short nested argument object whole, with no Show more', () => {
     mount([
       event({
         event: 'act',

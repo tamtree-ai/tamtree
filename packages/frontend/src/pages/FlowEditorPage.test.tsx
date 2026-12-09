@@ -140,7 +140,7 @@ function stubApi(
   current: StudioFlow,
   /** Refuse the draft PUT with a real error body. */
   refusal?: { status: number; body: unknown },
-  /** B4-1: the workspace-level judge/models/policies state the Publish
+  /** The workspace-level judge/models/policies state the Publish
    *  confirm gate reads. Defaults leave `mandatoryDependsOnUnusableJudge`
    *  false (no mandatory policy), so existing tests are unaffected. */
   guardrails?: { judgeProfile?: string | null; models?: unknown[]; policies?: unknown[] },
@@ -1462,7 +1462,7 @@ describe('FlowEditorPage test data', () => {
   });
 });
 
-describe('FlowEditorPage publish confirm gate (B4-1, R2-F-002/R3-F-005)', () => {
+describe('FlowEditorPage publish confirm gate', () => {
   const MANDATORY_POLICY = [{ id: 'p1', enforcement: 'mandatory', enabled: true }];
   const FAKE_MODEL = [{ id: 'm1', name: 'FakeModel (dev)', provider: 'fake' }];
 
@@ -1551,7 +1551,7 @@ describe('FlowEditorPage publish confirm gate (B4-1, R2-F-002/R3-F-005)', () => 
   });
 });
 
-describe('FlowEditorPage title rename (R2-F-007/R3-F-004)', () => {
+describe('FlowEditorPage title rename', () => {
   const putCalls = () =>
     (globalThis.fetch as unknown as ReturnType<typeof vi.fn>).mock.calls.filter(
       ([input, init]) =>

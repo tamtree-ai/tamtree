@@ -1,0 +1,23 @@
+# References the internal reference check allows, one `path:rule` per line.
+#
+# The check (scripts/check_internal_refs.py) fails on published text that cites
+# a spec section, task, decision or review code. The entries below are false
+# positives or text that must not change. A stale entry fails the check, so
+# this list only ever shrinks unless a new entry is reviewed in.
+
+# The writing skill numbers its own sections.
+.claude/skills/humanizer/SKILL.md:section
+
+# Executed SQL in landed migrations: the trigger's error message carries the
+# task number, and a landed migration's SQL is never rewritten.
+packages/server/tamtree_server/migrations/versions/0031_version_immutability.py:task
+packages/server/tamtree_server/migrations/versions/1792300000_flow_version_note.py:task
+
+# Test data: a document title in the retrieval fixture.
+packages/server/tests/test_retrieval_quality.py:planning
+
+# The check's own documentation of the shapes it looks for.
+scripts/check_internal_refs.py:decision
+scripts/check_internal_refs.py:finding
+scripts/check_internal_refs.py:section
+scripts/check_internal_refs.py:task

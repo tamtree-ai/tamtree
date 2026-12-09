@@ -1,5 +1,4 @@
-"""Digest: collect items across runs and release them once (to in the
-planning folder).
+"""Digest: collect items across runs and release them once.
 
 Two ends joined by a name. *Add to Digest* writes the item to `digest_items`
 and then signals a `DigestWorkflow` whose id is `(workspace, digest name,

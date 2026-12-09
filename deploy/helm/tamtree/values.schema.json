@@ -3,13 +3,13 @@
   "title": "Tamtree Helm values",
   "type": "object",
   "comment": [
-    "P5.5: brought current 2026-07-28. Before that this file had not been touched since",
+    "Brought current 2026-07-28. Before that this file had not been touched since",
     "2026-07-13 and the root object was open, so every key added in between passed",
     "validation silently \u2014 the opposite of what a schema is for.",
     "",
     "The root IS closed (additionalProperties: false). The usual argument against closing",
     "it is that operators pass extra values through to sub-charts; that argument does not",
-    "apply here, because D-DI15 was retracted and this chart has no sub-chart dependencies",
+    "apply here, because this chart has no sub-chart dependencies",
     "(see Chart.yaml). With nothing downstream to forward to, an unrecognised top-level key",
     "is always a typo, and catching it at `helm install` beats discovering it as a setting",
     "that silently never applied. `global` stays allowed because Helm itself defines it.",
@@ -485,7 +485,7 @@
     },
     "workers": {
       "comment": [
-        "The pool map. Shape agreed with the tenant-scoped-pools subproject (DP-T) 2026-07-28:",
+        "The pool map. Shape settled with tenant-scoped pools in mind:",
         "additional pools are added as extra keys, each carrying its own queues/namespace/",
         "resources and a per-pool `keda` block. `minReplicas: 0` is legal \u2014 tenant pools use it \u2014",
         "so the constraint that latency-sensitive pools stay warm is enforced by test, not schema."
@@ -618,7 +618,7 @@
         }
       },
       "then": {
-        "comment": "SEC-H3: TLS is required whenever ingress is enabled.",
+        "comment": "TLS is required whenever ingress is enabled.",
         "properties": {
           "tls": {
             "properties": {

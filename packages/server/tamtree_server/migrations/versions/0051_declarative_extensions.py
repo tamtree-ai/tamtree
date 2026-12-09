@@ -33,7 +33,7 @@ def upgrade() -> None:
         CREATE TABLE declarative_extensions (
           id uuid PRIMARY KEY,
           workspace_id uuid NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
-          -- The §17.8 entry-point group, e.g. 'tamtree.knowledge_sources'. Named
+          -- The plugin entry-point group, e.g. 'tamtree.knowledge_sources'. Named
           -- for the group so both tiers key on the same family identifier.
           family text NOT NULL,
           -- The kind/name authors reference — `source_kind` for a knowledge source.

@@ -280,7 +280,7 @@ forbidden_modules = [
 ]
 
 [[tool.importlinter.contracts]]
-name = "Rule 5: the plugin SDK imports no other Tamtree package (D17)"
+name = "Rule 5: the plugin SDK imports no other Tamtree package"
 # `tamtree-plugin-sdk` is what a third-party plugin installs, alone, from a public
 # index. One import of the kernel (never published) or of anything above it
 # would make it uninstallable there, or drag an unpublished package into every
@@ -308,7 +308,7 @@ forbidden_modules = [
 ignore_uninstalled = true
 
 [[tool.importlinter.contracts]]
-name = "Rule 6: authoring is developer-time only — no Tamtree service imports it (DP-B)"
+name = "Rule 6: authoring is developer-time only — no Tamtree service imports it"
 # Compile is local-only: the only thing that crosses the API is compiled
 # YAML, never authoring Python. The authoring SDK may reach up to sdk+engine, but
 # nothing in the runtime kernel or services may depend on it.
@@ -357,7 +357,7 @@ forbidden_modules = [
 ]
 
 [[tool.importlinter.contracts]]
-name = "Rule 8: plugins import only the plugin SDK (D17)"
+name = "Rule 8: plugins import only the plugin SDK"
 # The other half of Rule 7. A plugin reaches the platform through
 # `tamtree_plugin_sdk` and the `PluginRegistrar` it is handed, and through
 # nothing else: the kernel is never published, so a plugin that imported it
@@ -388,7 +388,7 @@ forbidden_modules = [
 ignore_uninstalled = true
 
 [[tool.importlinter.contracts]]
-name = "Rule 9: exec imports no other Tamtree package (D17)"
+name = "Rule 9: exec imports no other Tamtree package"
 # `tamtree_exec` is published and installed *alone* by the App Runtime agent, so
 # a single import of any other Tamtree package would drag that package into the
 # tenant-code image, or break it. It is the boundary: one implementation,
@@ -436,8 +436,8 @@ testpaths = ["packages", "plugins"]
 addopts = ["--import-mode=importlib", "-n", "auto", "--dist", "loadfile"]
 asyncio_mode = "auto"
 markers = [
-    "live_smoke: nightly live-model smoke — real network; gated on TAMTREE_LIVE_SMOKE=1 (P4.11)",
+    "live_smoke: nightly live-model smoke — real network; gated on TAMTREE_LIVE_SMOKE=1",
     "crew_load: crew step mode S5 load test, 50 crews on real Temporal and Postgres; gated on TAMTREE_CREW_LOAD=1 (about a minute)",
-    "local_model: downloads and runs a model on this machine — gated on TAMTREE_LOCAL_MODEL=1 (P11.3). The first run fetches ~130 MB, which is not a thing a normal gate should do",
+    "local_model: downloads and runs a model on this machine — gated on TAMTREE_LOCAL_MODEL=1. The first run fetches ~130 MB, which is not a thing a normal gate should do",
     "code_security: Code-node threat model (ST-x) — permanent regression suite, runs in every gate; only the documented macOS platform skips are allowed, and those still run on Linux CI (T2.5/DoD-6)",
 ]

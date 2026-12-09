@@ -152,7 +152,7 @@ variable "external_database_port" {
 }
 
 variable "external_database_user" {
-  description = "Owner/admin role. Needs CREATEROLE, because provision-roles mints the three non-owner runtime logins (SEC-C1)."
+  description = "Owner/admin role. Needs CREATEROLE, because provision-roles mints the three non-owner runtime logins."
   type        = string
   default     = ""
 }

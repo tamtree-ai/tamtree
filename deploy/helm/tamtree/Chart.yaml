@@ -1,9 +1,9 @@
 apiVersion: v2
 name: tamtree
 description: |
-  Tamtree — agent-first workflow orchestrator (WS8, D3/D14). Deploys the app
+  Tamtree — agent-first workflow orchestrator. Deploys the app
   tier as one Deployment per role (api, webhook, and worker pools) from a single
-  image, role selected by command (§18.2), with KEDA autoscaling on Temporal
+  image, role selected by command, with KEDA autoscaling on Temporal
   task-queue backlog. Backing services (Postgres, Redis, Temporal, S3/MinIO)
   are BYO-external in production; a bundled single-replica variant of each ships
   for demo/kind smoke behind an `enabled` toggle.

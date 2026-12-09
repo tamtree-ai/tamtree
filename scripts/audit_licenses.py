@@ -87,8 +87,8 @@ NORMALIZE = {
 }
 
 # Explicit, per-package exceptions — weak/file-level copyleft or vetted
-# permissive licenses consumed unmodified. Legal sign-off pending (D11-era
-# review); anything not pinned here still fails.
+# permissive licenses consumed unmodified. Legal sign-off pending; anything
+# not pinned here still fails.
 EXCEPTIONS: dict[str, str] = {
     "certifi": "MPL-2.0 — file-level copyleft, unmodified CA bundle",
     "pathspec": "MPL-2.0 — dev-only (mypy dependency), unmodified",

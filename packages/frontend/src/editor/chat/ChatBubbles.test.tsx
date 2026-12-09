@@ -13,7 +13,7 @@ const ITEMS: ChatItem[] = [
     seq: 4,
     type: 'observe',
     iteration: 1,
-    // R2-F-010: this is what `_observe_summary` produces for a non-string
+    // This is what `_observe_summary` produces for a non-string
     // tool result — the exact shape that used to render raw in the panel.
     summary: '{"todos":[{"id":1,"text":"Check inventory","done":false}]}',
   },
@@ -29,7 +29,7 @@ const ITEMS: ChatItem[] = [
   { id: 'a2', seq: 6, type: 'assistant', content: 'Your order has shipped.' },
 ];
 
-describe('ChatMessageList trace collapse (R2-F-010)', () => {
+describe('ChatMessageList trace collapse', () => {
   it('hides think/act/observe bubbles by default, behind a Show trace toggle', () => {
     render(<ChatMessageList items={ITEMS} />);
 

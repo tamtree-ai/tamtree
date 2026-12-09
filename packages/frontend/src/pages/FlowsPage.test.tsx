@@ -376,7 +376,7 @@ describe('FlowsPage create dialog', () => {
     expect(body.definition.nodes[0]?.type).toBe('tamtree.agent');
   });
 
-  // R2-F-006/R3-F-003: creation used to hardcode "Untitled workflow" — the
+  // Creation used to hardcode "Untitled workflow" — the
   // dialog now posts a type-based default, or whatever the author typed.
   it('posts the type-based default name when the author leaves it alone', async () => {
     const fetchMock = stubFlowsApi();
@@ -1245,7 +1245,7 @@ describe('FlowsPage page frame', () => {
 });
 
 describe('FlowsPage results', () => {
-  // R2-F-012/R3-F-008: the description slot is omitted entirely for a flow
+  // The description slot is omitted entirely for a flow
   // with none, rather than filled with "No description yet" filler.
   it('omits the description slot for a flow with none, and omits the sparkline with no runs', async () => {
     stubListingApi({ flows: [flow({ id: 'f1', name: 'Support triage', description: null })] });

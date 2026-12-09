@@ -43,7 +43,7 @@ export interface StudioFlowSummary {
   /** Organization: the flow's folder, or `null` when unfiled. */
   folder_id: string | null;
   /** `EntityCard`'s description slot; `null`/empty omits the slot entirely
-   *  rather than filling it with placeholder copy (R2-F-012/R3-F-008). */
+   *  rather than filling it with placeholder copy. */
   description: string | null;
   /** Organization: the tags attached to this flow. */
   tags: { id: string; name: string }[];

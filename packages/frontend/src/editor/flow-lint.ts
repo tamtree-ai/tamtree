@@ -1087,7 +1087,7 @@ export interface LintEdge {
 }
 
 /**
- * R3-F-010 / R3-F-002: an If node with one of its two branches wired to
+ * An If node with one of its two branches wired to
  * nothing. Not a topology defect — the engine drops items on an unwired
  * branch rather than refusing the flow (`IfNode.execute` only emits ports
  * that received items) — so this is a **warning**, the same "early heads-up,

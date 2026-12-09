@@ -649,7 +649,7 @@ function parseHumanContent(content: string): string {
   return content;
 }
 
-/** R2-F-003: both chat panels append an optimistic `optimistic-…` user item
+/** Both chat panels append an optimistic `optimistic-…` user item
  *  the moment a message is sent, before the server has echoed it back over
  *  SSE. Nothing reconciled the two, so every user turn printed twice. Replace
  *  the trailing optimistic item when this `human_message` matches what it

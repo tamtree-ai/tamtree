@@ -7,7 +7,7 @@ differ only in what "implementation" means:
   inside a template package. Installable at runtime through the existing
   template-import pipeline; no tenant code executes, so it works on a hosted, multi-tenant install.
 - **code** — a Python class behind an SDK Protocol, discovered via entry points at
-  boot and run in-process. Self-host / R7-verified-image only.
+  boot and run in-process. Self-host / verified-image only.
 
 `SUPPORTED_TIERS` is the machine-readable half of the family capability matrix in
 `docs/architecture.md`; the prose there carries the "why" column. Keeping

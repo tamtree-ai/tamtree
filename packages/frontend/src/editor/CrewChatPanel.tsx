@@ -74,7 +74,7 @@ export interface CrewChatPanelProps {
    *  the honest size of what this can promise — the panel's own title attribute
    *  in `MemberInspector` says so in words. */
   testMember?: string | null;
-  /** R2-F-004: 0 or undefined means never published — the badge read this
+  /** 0 or undefined means never published — the badge read this
    *  rather than hardcoding "Draft" regardless of publish state. */
   publishedVersion?: number;
   /** What this panel is running: its open conversation and the turn in
@@ -333,7 +333,7 @@ export function CrewChatPanel({
     >
       {/* No heading: the Try it tab above already names this panel. */}
       <div className="flex items-center gap-2 border-b border-line px-3.5 py-2">
-        {/* R2-F-004: this used to say "Draft" unconditionally, even once the
+        {/* This used to say "Draft" unconditionally, even once the
             crew had a published version — the badge now reflects reality. */}
         <span className="rounded-full bg-surface-2 px-2 py-0.5 text-xs font-medium text-ink-3">
           {publishedVersion ? `Published v${publishedVersion}` : 'Draft'}

@@ -5,8 +5,8 @@ metadata:
   version: 1.0.0
   description: >-
     A complete, hermetic support-triage package that exercises the whole Tamtree
-    developer platform: a custom sentiment node (Path B plugin), an order-lookup
-    MCP tool (Path A), a code-first triage crew + intake pipeline (DP-B), and this
+    developer platform: a custom sentiment node (a code plugin), an order-lookup
+    MCP tool, a code-first triage crew + intake pipeline, and this
     template that binds them. Ships zero credentials — every external dependency
     is a slot the importer binds at install.
   license: Apache-2.0

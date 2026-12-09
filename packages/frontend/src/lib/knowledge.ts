@@ -825,8 +825,8 @@ export function ingestActivityLabel(docs: KbDocument[] | undefined): string {
 /**
  * Store names come from the extension inventory, not from here.
  *
- * This used to be a two-entry map of vendor names — the frontend half of the
- * failure BC5 describes, since adding a store meant editing it. `storeLabel` in
+ * This used to be a two-entry map of vendor names — the frontend half of
+ * naming vendors in core, since adding a store meant editing it. `storeLabel` in
  * `lib/vectorStores.ts` reads the manifest instead; the raw name is the
  * fallback, because an adapter that declares no manifest still has to render as
  * something and its own name is the only honest answer.

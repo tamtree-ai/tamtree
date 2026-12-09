@@ -21,7 +21,7 @@ The CHECK on the metric lists three values and **no vendor name**: these
 are the platform's own vocabulary, which each adapter maps onto its store's
 terms and declares through `AdapterCapabilities.fixed_metric`. A migration that
 named stores would need editing every time one was added, which is precisely the
-failure mode BC5 exists to prevent.
+failure mode keeping vendor names out of core exists to prevent.
 
 Both are plain additive column adds. No index: `distance_metric` is read
 on the KB row already being fetched for retriever config, never filtered on.

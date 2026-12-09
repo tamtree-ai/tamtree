@@ -56,11 +56,11 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end -}}
 {{- end -}}
 
-{{/* SEC-D2 pod-level security context.
+{{/* Pod-level security context.
 
      The UID must match the image's `tamtree` user, which is **999** (the uid
-     `useradd --system` assigns in deploy/docker/Dockerfile). This said 1000
-     until P5.2, and 1000 exists in no passwd entry in the image — so every pod
+     `useradd --system` assigns in deploy/docker/Dockerfile). This used to say
+     1000, and 1000 exists in no passwd entry in the image — so every pod
      ran as a user the container did not know about. Reads still worked (the
      venv and static assets are world-readable, which is why the kind smoke
      stayed green), but anything resolving a home directory or depending on
@@ -82,11 +82,11 @@ seccompProfile:
 {{- end }}
 {{- end -}}
 
-{{/* SEC-D2 pod context for a pod running a **third-party** image (the Temporal
+{{/* Pod security context for a pod running a **third-party** image (the Temporal
      admin-tools Job). Same hardening, minus the uid: 999 is the uid *our* image
      creates, and pinning it onto someone else's image means a container whose
      own user is a different uid runs as a user it has no passwd entry for. That
-     is precisely the bug this chart shipped for its own pods until P5.2 —
+     is precisely the bug this chart once shipped for its own pods —
      worth not reintroducing one image over. `runAsNonRoot` still holds the
      line that matters. */}}
      The uid must still be **numeric and correct for that image**. `runAsNonRoot`
@@ -115,7 +115,7 @@ seccompProfile:
 {{- end }}
 {{- end -}}
 
-{{/* SEC-D2 container-level security context: readOnlyRootFilesystem + no
+{{/* Container-level security context: readOnlyRootFilesystem + no
      privilege escalation + drop ALL capabilities. Writable paths are provided
      as emptyDir mounts (see tamtree.writableVolumes / VolumeMounts). */}}
 {{- define "tamtree.containerSecurityContext" -}}
@@ -168,7 +168,7 @@ capabilities:
 {{- end -}}
 {{- end -}}
 
-{{/* SEC-C1 runtime connection: the non-owner tamtree_app role (api/webhook).
+{{/* Runtime connection: the non-owner tamtree_app role (api/webhook).
      Explicit override wins; else derived from the bundled Postgres. */}}
 {{- define "tamtree.runtimeDatabaseUrl" -}}
 {{- if .Values.externalDatabase.runtimeUrl -}}
@@ -179,7 +179,7 @@ capabilities:
 {{- end -}}
 {{- end -}}
 
-{{/* SEC-C1 worker connection: the non-owner tamtree_engine role. */}}
+{{/* Worker connection: the non-owner tamtree_engine role. */}}
 {{- define "tamtree.engineDatabaseUrl" -}}
 {{- if .Values.externalDatabase.engineUrl -}}
 {{- .Values.externalDatabase.engineUrl -}}
@@ -189,7 +189,7 @@ capabilities:
 {{- end -}}
 {{- end -}}
 
-{{/* H1 (§10.3) thread-store connection: the dedicated tamtree_threads role. */}}
+{{/* Thread-store connection: the dedicated tamtree_threads role. */}}
 {{- define "tamtree.threadsDatabaseUrl" -}}
 {{- if .Values.externalDatabase.threadsUrl -}}
 {{- .Values.externalDatabase.threadsUrl -}}
@@ -232,7 +232,7 @@ capabilities:
 {{- end -}}
 {{- end -}}
 
-{{/* Bundled-MinIO root password (P5.4).
+{{/* Bundled-MinIO root password.
 
      `tamtree-minio-dev` used to be the default, which meant every install that
      did not think about it shipped the same known credential on its object
@@ -264,14 +264,14 @@ capabilities:
 {{- end -}}
 {{- end -}}
 
-{{/* Pod annotations for every Tamtree Deployment (H11/H12, O2).
+{{/* Pod annotations for every Tamtree Deployment.
 
      `tamtree.dev/plugin-set-hash` is what makes a plugin rollout a *rolling
      update* rather than a manual restart: after CI builds an image from the
      exported requirements, `helm upgrade --set plugins.setHash=<hash>` changes
      the pod template, and Kubernetes drains and replaces each Deployment with
      its own machinery. Nothing here watches or reconciles — drain-and-replace
-     is native behaviour, and O2 deliberately adds no controller (D-H8).
+     is native behaviour, and the plugin rollout deliberately adds no controller.
 
      Defaults to "none", so a chart that never sets it renders a stable value
      and never rolls on its own. Operator `podAnnotations` merge on top. */}}
@@ -380,11 +380,11 @@ topologySpreadConstraints:
 
      Container `env` beats `envFrom`, so anything set here overrides both the
      ConfigMap and the Secret. */}}
-{{/* R3 (architecture review F6): the env for a role that takes traffic from
+{{/* The env for a role that takes traffic from
      the internet (api, webhook). It blanks the schema owner's URL, which the
      shared Secret carries for the migrate job and the worker: these roles run
      on their runtime URLs, and `tamtree db upgrade` creates the default
-     workspace. The api's D-E8 error-detail view is the one reader of the owner
+     workspace. The api's error-detail view is the one reader of the owner
      URL; an operator who turns TAMTREE_SHOW_ERROR_DETAILS on sets
      TAMTREE_DATABASE_URL again in extraEnv, which comes after and wins. */}}
 {{- define "tamtree.servingEnv" -}}

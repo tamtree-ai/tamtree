@@ -55,7 +55,7 @@ const TABS: { key: TabKey; label: string }[] = [
 ];
 
 /** A flow's own suite has no description of its own; say what it holds. */
-/* The card omits an empty description rather than saying so (R2-F-012).
+/* The card omits an empty description rather than saying so.
    The flow-tests line was the same sentence on most cards; "Flow tests" in
    the footer says it once. */
 function suiteDescription(suite: EvalSuite) {

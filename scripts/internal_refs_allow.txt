@@ -5,9 +5,6 @@
 # positives or text that must not change. A stale entry fails the check, so
 # this list only ever shrinks unless a new entry is reviewed in.
 
-# The writing skill numbers its own sections.
-.claude/skills/humanizer/SKILL.md:section
-
 # Executed SQL in landed migrations: the trigger's error message carries the
 # task number, and a landed migration's SQL is never rewritten.
 packages/server/tamtree_server/migrations/versions/0031_version_immutability.py:task

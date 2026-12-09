@@ -347,7 +347,7 @@ function ServerCard({
       leading={<IdentityTile id={server.id} label={server.name} size="sm" />}
       title={server.name}
       badge={<Identifier>{authTypeLabel(server.auth_type)}</Identifier>}
-      // R2-F-012/R3-F-008: omit the slot rather than fill it with "No
+      // Omit the slot rather than fill it with "No
       // description yet" — `EntityCard` already renders nothing when
       // `description` is falsy.
       description={server.description}

@@ -1,5 +1,5 @@
 /**
- * B4-1a (R2-F-002/R3-F-005): the gap `SetupBanner` deliberately leaves open.
+ * The gap `SetupBanner` deliberately leaves open.
  * `SetupBanner` disappears the moment a profile name is set — but a set
  * profile can still be a `fake` provider (the dev seed's `FakeModel (dev)`,
  * `seed.py:47`) or point at a profile that's since been deleted, and either

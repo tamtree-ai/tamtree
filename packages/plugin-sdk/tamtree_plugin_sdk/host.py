@@ -121,7 +121,7 @@ class HostServices(Protocol):
         an install-time declaration and an accurate inventory for review, **not a
         runtime jail** — an in-process plugin determined to reach an engine could
         import its way to one. `database` plugins are a self-host /
-        R7-verified-image mechanism and never reach an untrusted Cloud tenant.
+        verified-image mechanism and never reach an untrusted Cloud tenant.
 
         **Using it opts your plugin out of every future isolation posture,
         permanently.** Every other service on this Protocol is *remotable* — they

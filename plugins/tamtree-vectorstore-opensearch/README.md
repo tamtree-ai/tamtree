@@ -190,7 +190,7 @@ the shared matrix: dedup upsert, delete by document and by chunk, metadata
 filters, neighbours, and `test_tenant_leakage_impossible`.
 
 One test in there cannot be written for any other bring-your-own store:
-`test_alpha_half_is_ranking_identical_to_unweighted_fusion` checks BC1's
+`test_alpha_half_is_ranking_identical_to_unweighted_fusion` checks the
 ranking-equivalence property on a **remote** store, which needs a keyword list
 that is genuinely ranked. On a store with filter-grade keyword search both sides
 of that comparison come from the same arbitrary ordering, and the equality proves

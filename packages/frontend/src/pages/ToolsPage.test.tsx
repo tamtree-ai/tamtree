@@ -377,7 +377,7 @@ describe('ToolsPage', () => {
     expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy();
   });
 
-  // R2-F-012/R3-F-008: the description slot is omitted entirely for a server
+  // The description slot is omitted entirely for a server
   // with none, rather than filled with "No description yet" filler.
   it('omits the description slot for a server with an empty description', async () => {
     stubApi({ servers: [server({ description: '' })] });

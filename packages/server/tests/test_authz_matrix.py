@@ -1,6 +1,6 @@
 """Authz-matrix accept suite.
 
-Two halves, per the roadmap accept line ("generated matrix test covers every
+Two halves, per the acceptance bar ("generated matrix test covers every
 `/api` route x every role"):
 
 1. **Totality** — the mounted `/api` surface and `ROUTE_TABLE` U

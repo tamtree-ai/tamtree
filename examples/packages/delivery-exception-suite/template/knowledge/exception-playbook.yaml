@@ -6,7 +6,7 @@ metadata:
 spec:
   description: >-
     Operations playbook for last-mile delivery exceptions. Config only — no
-    documents ship in the package (§17.9). After install, ingest
+    documents ship in the package. After install, ingest
     `data/exception_resolution_playbook.pdf` (or your own playbook) from the
     Knowledge page. Bound to the `exception-playbook` slot.
   retriever_top_k: 4

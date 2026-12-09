@@ -84,7 +84,7 @@ export function KnowledgeBaseFields({
           {/* Rendered from the extension inventory, so a store
               installed as a plugin appears here with no change to this file.
               The <select> it replaces read from a two-entry map of vendor
-              names — the frontend half of what BC5 forbids. */}
+              names — the frontend half of naming vendors in core. */}
           <StoragePicker
             value={{
               vector_store: form.vectorStore,

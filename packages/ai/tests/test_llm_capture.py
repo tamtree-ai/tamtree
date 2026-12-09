@@ -229,13 +229,13 @@ async def test_a_call_inside_a_delegation_is_the_members() -> None:
     assert isinstance(lead, LlmCallEvent) and isinstance(member, LlmCallEvent)
     assert lead.member is None
     assert member.member == "Fact Checker"
-    # F-T6-2: grouped under its delegation in the trace, as its tool calls are.
+    # Grouped under its delegation in the trace, as its tool calls are.
     assert lead.delegation_id is None
     assert member.delegation_id == "call-1"
 
 
 def test_a_members_step_never_writes_to_the_leads_keys() -> None:
-    """F-T6-1: a member's step shares its `segment_seq` with the lead's
+    """A member's step shares its `segment_seq` with the lead's
     segment and counts its calls from 0, so both wrote `llm/0-0.json` and the
     lead's transcript was overwritten by the member's. Keys stay deterministic
     (an activity retry overwrites) and the lead's keep their old shape."""

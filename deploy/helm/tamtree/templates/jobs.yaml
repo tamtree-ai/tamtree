@@ -1,7 +1,7 @@
-{{- /* §18.2: migrations run as a Job, never at app boot.
+{{- /* Migrations run as a Job, never at app boot.
    Install: post-install, after the bundled (or external) infra is reachable;
    the wait initContainers gate on actual readiness.
-   Upgrade (R11, architecture review F11): pre-upgrade, so the schema is at the
+   Upgrade: pre-upgrade, so the schema is at the
    new revision before any new pod starts. A new worker exits at boot on a
    schema it was not built for, so a post-upgrade job made every release with a
    migration crash-loop the new workers until it finished. This relies on the
@@ -76,7 +76,7 @@ metadata:
     {{- include "tamtree.labels" . | nindent 4 }}
     app.kubernetes.io/component: provision-roles
   annotations:
-    # R11: right after migrate, before the new pods, for the same reason.
+    # Right after migrate, before the new pods, for the same reason.
     "helm.sh/hook": post-install,pre-upgrade
     "helm.sh/hook-weight": "1"
     "helm.sh/hook-delete-policy": before-hook-creation
@@ -150,7 +150,7 @@ spec:
           # never created and every worker crash-looped on "Namespace
           # tamtree-runs is not found" — a failure that reads as a Temporal
           # problem and is really a pull-policy one. Same class as the uid bug
-          # P5.2 fixed two lines up: app settings applied to someone else's
+          # fixed two lines up: app settings applied to someone else's
           # image. Default (IfNotPresent) is correct.
           env:
             - name: TEMPORAL_ADDRESS

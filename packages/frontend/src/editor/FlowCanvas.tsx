@@ -487,7 +487,7 @@ export interface EditorChatDockProps {
   /** The member the panel's **Test this member** was last pressed for,
    *  named in the composer's placeholder. Not a scope: see `CrewChatPanel`. */
   testMember?: string | null;
-  /** R2-F-004: the crew Test panel's badge reads this rather than hardcoding
+  /** The crew Test panel's badge reads this rather than hardcoding
    *  "Draft" — 0 or undefined means never published. */
   publishedVersion?: number;
   /** The selected node's id — the Composer's default context chip. */
@@ -1905,7 +1905,7 @@ export interface FlowCanvasProps {
    *  the node its failure names, and the point of the link is landing on that
    *  node's params rather than on the graph in general. */
   focusNodeId?: string | null;
-  /** R2-F-004: the crew Test panel's badge reads this rather than hardcoding
+  /** The crew Test panel's badge reads this rather than hardcoding
    *  "Draft" — 0 or undefined means never published. */
   publishedVersion?: number;
   /** Whether the editor is in focus mode, and how to leave it. Owned by
@@ -2157,7 +2157,7 @@ function FlowCanvasInner({
         settings: { ...definition.settings, test_data_sources: testDataSources },
       };
       draft = graphToFlow(nodes, edges, previous, pinnedData, (dropped) => {
-        // Belt-and-braces (R3-F-001): a connection referencing a node that
+        // Belt-and-braces: a connection referencing a node that
         // isn't on the canvas would otherwise fail Save server-side with no
         // way to recover short of reloading. Drop it here and say so, rather
         // than losing it silently.
@@ -3937,9 +3937,9 @@ function FlowCanvasInner({
      a caller quietly getting Tamtree's envelope instead of the flow's answer. */
   const respondIssues = useMemo(() => respondLint(lintNodes), [lintNodes]);
 
-  /* B4-3/R3-F-010: an If whose true or false branch has no outgoing edge —
+  /* An If whose true or false branch has no outgoing edge —
      including the state click-add's `appendAfter` deliberately leaves behind
-     (R3-F-002) when the anchor is an If, since it only ever wires main→main.
+     when the anchor is an If, since it only ever wires main→main.
      Warning: the engine drops items on an unwired branch rather than
      refusing the run. */
   const ifBranchIssues = useMemo(() => ifBranchLint(lintNodes, edges), [lintNodes, edges]);

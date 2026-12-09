@@ -126,7 +126,7 @@ function FlowsStatStrip({
         detail={totals ? `${nf.format(totals.runs_prev)} in the previous 7 days` : fallbackDetail}
       />
       <StatTile
-        // R2-F-009/R3-F-006: this used to be a mean over every terminal run —
+        // This used to be a mean over every terminal run —
         // a failure or a run left parked on approval could swing it wildly.
         // It's the median of succeeded runs now; label the number itself so
         // the honesty travels with it, not just the fine print underneath.
@@ -507,7 +507,7 @@ function OrganizeDialog({
   );
 }
 
-/** R2-F-007/R3-F-004: renaming used to require opening the editor. Mirrors
+/** Renaming used to require opening the editor. Mirrors
  *  `OrganizeDialog`'s shape so the listing has one dialog vocabulary. */
 function RenameFlowDialog({ flow, onClose }: { flow: StudioFlowSummary; onClose: () => void }) {
   const queryClient = useQueryClient();
@@ -864,7 +864,7 @@ function FlowCard({
           <FlowVersion version={flow.published_version} />
         </>
       }
-      // R2-F-012/R3-F-008: omit the slot rather than fill it with "No
+      // Omit the slot rather than fill it with "No
       // description yet" — `EntityCard` already renders nothing when
       // `description` is falsy.
       description={flow.description}

@@ -1,6 +1,6 @@
 /**
  * Honest empty state for route-map screens whose functionality lands in a
- * later phase — plain language for the user, the roadmap task for the team.
+ * later phase — in plain language.
  */
 
 import { EmptyState } from '../components/ui';

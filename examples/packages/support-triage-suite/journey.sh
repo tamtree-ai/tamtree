@@ -333,7 +333,7 @@ echo
 echo "  declarative: install -> usable.            (data; Cloud-safe; no operator)"
 echo "  code:        install -> RESTART -> usable. (in-process; self-host / verified image)"
 
-# 10. O2 drain-and-recycle — the claim of batch 5, made executable:
+# 10. Plugin drain-and-recycle, made executable:
 #     **new code live, zero dropped runs.** Step 9b proved a code plugin needs a
 #     boot; this proves the boot costs nothing.
 #
@@ -351,7 +351,7 @@ echo "  code:        install -> RESTART -> usable. (in-process; self-host / veri
 #     editable `pip install` below stands in for the image build — the example's
 #     plugin is not on any index — and everything else is identical: the same
 #     declaration, the same divergence, the same convergence, the same run.
-step "10. O2: declare -> recycle -> converge, with a durable run in flight"
+step "10. Plugin rollout: declare -> recycle -> converge, with a durable run in flight"
 RECYCLE_CMD="${TAMTREE_RECYCLE_CMD:-${TAMTREE_RELOAD_CMD:-}}"
 if [ -z "$RECYCLE_CMD" ]; then
   echo "SKIP 10: set \$TAMTREE_RECYCLE_CMD (Compose: 'make plugins-recycle') or \$TAMTREE_RELOAD_CMD"
@@ -442,7 +442,7 @@ with httpx.Client(base_url=base, timeout=60.0) as client:
         "/api/admin/plugin-set",
         json={
             "requirements": [f"tamtree-nodes-sentiment=={version}"],
-            "note": "journey step 10 — O2 drain-and-recycle",
+            "note": "journey step 10 — plugin drain-and-recycle",
         },
         headers=csrf,
     )
@@ -462,7 +462,7 @@ with httpx.Client(base_url=base, timeout=60.0) as client:
 
 print(run["id"])
 PY
-  )" || fail "O2 pre-recycle setup failed"
+  )" || fail "pre-recycle setup failed"
   echo "in-flight run: $O2_RUN_ID"
 
   # The image build's stand-in on a local dev loop; a no-op the Compose recycle
@@ -543,7 +543,7 @@ with httpx.Client(base_url=base, timeout=60.0) as client:
 PY
 
   echo
-  echo "  O2: declare -> recycle -> converge. New plugin live, zero dropped runs."
+  echo "  Plugin rollout: declare -> recycle -> converge. New plugin live, zero dropped runs."
   echo "      The process restarts; your service doesn't."
 fi
 

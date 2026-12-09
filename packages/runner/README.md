@@ -23,8 +23,8 @@ nothing — no other package or plugin imports `tamtree_runner`.
 
 It's a reserved package name and slot in `root_packages`
 (import-linter, layers Rule 1) — the boundary is drawn even though nothing
-fills it yet. **D16 settled what it was reserved for, in the negative:** the
+fills it yet. **What it was reserved for has since been settled, in the negative:** the
 out-of-process runtime ships from the separate `tamtree-runtime` repo, not from
 here, and the sandbox primitives went up into the SDK rather than sideways into
-this package. Nothing is now planned to fill it; retiring it is a loose end for
-a later batch.
+this package. Nothing is now planned to fill it; retiring it is a
+loose end.

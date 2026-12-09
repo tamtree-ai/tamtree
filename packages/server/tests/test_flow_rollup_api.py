@@ -206,7 +206,7 @@ async def test_rollup_runs_spend_and_failures(
 async def test_rollup_avg_run_time_tracks_only_succeeded_runs(
     api: tuple[httpx.AsyncClient, str], admin_engine: AsyncEngine
 ) -> None:
-    """R2-F-009/R3-F-006: `avg_run_ms` used to be a plain mean over every
+    """`avg_run_ms` used to be a plain mean over every
     terminal run, so one slow failure or a run left parked on human-in-the-
     loop approval (no `completed_at` at all, in this case) could dominate the
     figure. It's now the median duration of succeeded runs only."""

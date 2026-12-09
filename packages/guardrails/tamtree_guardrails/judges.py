@@ -192,8 +192,8 @@ class InjectionLlmDetector:
 
 
 class PolicyComplianceDetector:
-    """`policy_compliance` row (v1.1 detector, per the
-    roadmap): judge the output against the workspace's policy documents.
+    """`policy_compliance` row (v1.1 detector): judge the output against the
+    workspace's policy documents.
     Runs only when policies exist (`ctx.config["policies"]`: list of
     {"name", "content", "enforcement"}). Mandatory violation -> block;
     advisory violation -> allow + event (never blocks)."""

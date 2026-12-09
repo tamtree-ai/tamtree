@@ -292,7 +292,7 @@ async def test_rollup_root_agent_reference(
 async def test_rollup_avg_run_time_tracks_only_succeeded_runs(
     api: tuple[httpx.AsyncClient, str], admin_engine: AsyncEngine
 ) -> None:
-    """R2-F-009/R3-F-006: mirrors the same fix in the flows rollup
+    """Mirrors the same fix in the flows rollup
     (`test_flow_rollup_api.test_rollup_avg_run_time_tracks_only_succeeded_runs`)
     — `avg_run_ms` is the median duration of succeeded runs, not a mean over
     every terminal run regardless of outcome or how long it sat parked."""

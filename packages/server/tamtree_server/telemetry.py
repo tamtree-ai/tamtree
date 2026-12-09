@@ -10,7 +10,7 @@ plus the standard `OTEL_EXPORTER_OTLP_ENDPOINT`). With no exporter configured
 (terminal) and `record_step`, plus the persistent event sink's flush for
 `llm_call` spans — all of which only ever run inside a Temporal *activity* or an
 HTTP handler, never a workflow body, so recorded histories replay unchanged
-(the constraint the roadmap calls out).
+(a hard constraint).
 
 **"A run is a trace, steps are spans."** A run executes across many activities
 and worker processes, so there is no live parent span to propagate. Instead

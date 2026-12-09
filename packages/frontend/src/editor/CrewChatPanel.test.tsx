@@ -73,7 +73,7 @@ afterEach(() => {
   FakeEventSource.instances = [];
 });
 
-describe('CrewChatPanel Draft/Published badge (R2-F-004)', () => {
+describe('CrewChatPanel Draft/Published badge', () => {
   it('badges Draft when the crew has never been published', () => {
     stubConversationApi();
     vi.stubGlobal('EventSource', FakeEventSource as unknown as typeof EventSource);

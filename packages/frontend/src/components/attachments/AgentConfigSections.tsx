@@ -480,7 +480,7 @@ export function AgentConfigSections({
               onClick={() => setOpen('policy_ids')}
               available={advisoryPolicies.length}
             />
-            {/* R2-F-008 residue: "0 available" on its own is a dead end — it
+            {/* "0 available" on its own is a dead end — it
                 doesn't say optional policies are a real, ownable thing that
                 just hasn't been written yet, or where to go write one. */}
             {advisoryPolicies.length === 0 && (

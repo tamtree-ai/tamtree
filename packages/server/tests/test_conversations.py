@@ -209,7 +209,7 @@ def _stack(
     *,
     auth: AuthDeps | None = None,
 ) -> tuple[FastAPI, RuntimeContext]:
-    # B4-5: shared between the API and the worker, not one each — a draft
+    # Shared between the API and the worker, not one each — a draft
     # fallback snapshots into the object store from the API side and the
     # worker's `CrewActivities._definition` must read the very same one.
     store = InMemoryObjectStore()
@@ -592,7 +592,7 @@ async def test_studio_test_chat_falls_back_to_the_draft_when_unpublished(
     engine_role_engine: AsyncEngine,
     app_engine: AsyncEngine,
 ) -> None:
-    """B4-5/R2-F-005: studio's Test chat can exercise a crew that has never
+    """Studio's Test chat can exercise a crew that has never
     been published — the same `flow_version = 0` draft-run escape hatch the
     pipeline editor's draft test-run already has, which
     `CrewActivities._definition` (packages/engine/tamtree_engine/activities/

@@ -4,10 +4,7 @@
 # tomllib.
 # Do not restate it anywhere else.
 #
-# Measured on tamtree feat/app-runtime-spec @ b9499e0d, 2026-09-27; exports re-diffed on
-# feat/sdk-separation @ 5bfd0965 after (main's new names follow their module's `to`).
-# C6 (curated -> plugin) signed off 2026-09-27 after that re-diff.
-# Rationale for every C<n> call: in that planning folder. Status: SIGNED OFF 2026-09-27.
+# Measured on the pre-split tree and signed off 2026-09-27.
 #
 # Reading it:
 #   [module.<name>]   one entry per module of the pre-split kernel, tamtree_sdk (54 incl. testing/*).
@@ -54,7 +51,7 @@ exports = ["RetrievalPayload", "RetrievalUsed", "RetrievedChunk", "Retriever"]
 lines = 267
 to = "plugin"
 exports = ["ExecutionContext", "Node", "NodeConfigurationError", "StepExecutionError"]
-note = "loses ExecutionContext.emit_event, which moves to the kernel's new RunContext — C1"
+note = "loses ExecutionContext.emit_event, which moves to the kernel's new RunContext"
 
 
 # Interfaces a plugin implements
@@ -99,7 +96,7 @@ note = "ToolRuntime is the tamtree.tools family (extension-contracts.md:50), so 
 lines = 142
 to = "plugin"
 exports = ["CompiledCommand", "CuratedBackend", "CuratedCompileError", "MediaLimits", "Preset", "PresetOutput"]
-note = "the tamtree.curated_backends family (D11); CuratedCliToolRuntime, which runs a backend, stays server-side in tamtree_nodes — C6"
+note = "the tamtree.curated_backends family; CuratedCliToolRuntime, which runs a backend, stays server-side in tamtree_nodes"
 
 
 # Manifest vocabulary
@@ -167,7 +164,7 @@ note = "CONTRACTS_VERSION and its history move, and bump to 2.0.0 — S4"
 lines = 274
 to = "plugin"
 exports = ["DEFAULT_MAX_RESPONSE_BYTES", "ResponseTooLargeError", "SafeHttpClient", "get_bounded"]
-note = "carries EgressPolicyError/ResponseTooLargeError: errors.py:381 must learn the new root in the same commit — see 04-string-sweep.md R1"
+note = "carries EgressPolicyError/ResponseTooLargeError: errors.py:381 must learn the new root in the same commit"
 
 [module.host]
 lines = 142
@@ -206,12 +203,11 @@ exports = ["LoadedPlugin", "PluginError", "PluginRefusedError", "PluginRegistry"
 lines = 59
 to = "kernel"
 exports = ["AuditEntry", "AuditSink", "AuthProvider", "EntitlementGate", "WorkspaceContext", "WorkspaceResolver"]
-note = "S7"
 
 [module.defaults]
 lines = 71
 to = "kernel"
-note = "with its tamtree-plugin.toml; registry.py:283 sorts it first by root name — 04-string-sweep.md R3"
+note = "with its tamtree-plugin.toml; registry.py:283 sorts it first by root name"
 
 [module.guardrails]
 lines = 267
@@ -227,19 +223,19 @@ to = "kernel"
 lines = 287
 to = "kernel"
 exports = ["ActEvent", "AwaitingHumanEvent", "ComposerDoneEvent", "FlowEditEvent", "GuardrailEvent", "HumanMessageEvent", "LlmCallEvent", "ObserveEvent", "RunCompleteEvent", "RunEvent", "RunFailedEvent", "StepCompleteEvent", "StepStartEvent", "ThinkEvent", "TokenEvent", "UsageEvent", "run_event_adapter"]
-note = "the run-event wire vocabulary; only tamtree_ai and the engine construct events — C1"
+note = "the run-event wire vocabulary; only tamtree_ai and the engine construct events"
 
 [module.errors]
 lines = 462
 to = "kernel"
 exports = ["CODE_CATEGORIES", "ErrorCategory", "ErrorRecord", "RunError", "TamtreeRunError", "category_of", "new_error_ref"]
-note = "the run-error taxonomy, with DB/network classification; no plugin imports it — C1"
+note = "the run-error taxonomy, with DB/network classification; no plugin imports it"
 
 [module.ids]
 lines = 34
 to = "kernel"
 exports = ["uuid7"]
-note = "only errors imports it — C1"
+note = "only errors imports it"
 
 [module.declarative_spec]
 lines = 43
@@ -296,13 +292,13 @@ to = "split"
 split_default = "plugin"
 kernel = ["AuthProviderContract", "EntitlementGateContract", "AuditSinkContract", "WorkspaceResolverContract", "IdempotencyStoreContract", "AssetStoreContract"]
 exports = ["AssetStoreContract", "AuditSinkContract", "AuthProviderContract", "CredentialProviderContract", "CuratedBackendContract", "EmbeddingProviderContract", "EntitlementGateContract", "EvalJudgeContract", "GuardrailDetectorContract", "IdempotencyStoreContract", "KnowledgeSourceContract", "MemoryStoreContract", "NodeContract", "RerankerContract", "SkillSourceContract", "TelemetryExporterContract", "ToolRuntimeContract", "VectorStoreAdapterContract", "WorkspaceResolverContract"]
-note = "13 family bases public (CuratedBackendContract joined with C6), 6 application bases kernel; the split is clean (no public base references a kernel name)"
+note = "13 family bases public (CuratedBackendContract joined when curated backends became plugins), 6 application bases kernel; the split is clean (no public base references a kernel name)"
 
 [module."testing.fakes"]
 lines = 722
 to = "plugin"
 exports = ["FakeExecutionContext", "FakeIndexer", "FakeIngestContext", "FakeRetriever"]
-note = "FakeExecutionContext drops emit_event/.events; a kernel FakeRunContext subclass keeps them (2 tamtree_ai test files + 1 kernel test read them) — C1"
+note = "FakeExecutionContext drops emit_event/.events; a kernel FakeRunContext subclass keeps them (2 tamtree_ai test files + 1 kernel test read them)"
 
 [module."testing.node_test_kit"]
 lines = 327
@@ -316,7 +312,7 @@ note = "its `from tamtree_sdk import Item` becomes a module import"
 [new.PluginRegistrar]
 to = "plugin"
 module = "registrar"
-note = "Protocol: host + register(group, name, obj). What a tamtree.plugins callable receives instead of PluginRegistry (T3.2, S7)"
+note = "Protocol: host + register(group, name, obj). What a tamtree.plugins callable receives instead of PluginRegistry"
 
 [new.RecordingRegistrar]
 to = "plugin"
@@ -331,12 +327,12 @@ note = "one recorded RecordingRegistrar.register call: group, name, implementati
 [new.RunContext]
 to = "kernel"
 module = "run_context"
-note = "Protocol: ExecutionContext + emit_event(RunEvent). tamtree_ai/nodes.py (3 call sites) and the engine's context type against it — C1"
+note = "Protocol: ExecutionContext + emit_event(RunEvent). tamtree_ai/nodes.py (3 call sites) and the engine's context type against it"
 
 [new.FakeRunContext]
 to = "kernel"
 module = "testing.fakes"
-note = "FakeExecutionContext + .events and emit_event — C1"
+note = "FakeExecutionContext + .events and emit_event"
 
 [new.ExecLimits]
 to = "exec"

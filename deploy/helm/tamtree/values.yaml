@@ -10,7 +10,8 @@
 
 # -- Application image (single image, role via command) --------------
 image:
-  repository: tamtree
+  # The published release image. Building your own? Point this at your registry.
+  repository: ghcr.io/tamtree-ai/tamtree
   tag: "" # defaults to .Chart.AppVersion
   pullPolicy: IfNotPresent
 imagePullSecrets: []

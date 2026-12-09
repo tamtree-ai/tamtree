@@ -22,15 +22,16 @@ kind Helm smoke behind an `enabled` toggle (default on).
 - Kubernetes ≥ 1.27, `helm` ≥ 3.
 - **KEDA** installed cluster-wide (`keda.enabled=true`, the default) — it is not
   bundled. Disable with `--set keda.enabled=false` to run static replicas.
-- A container registry hosting the `tamtree` image (`deploy/docker/Dockerfile`).
+- The image: by default the chart pulls the release image
+  `ghcr.io/tamtree-ai/tamtree:<appVersion>`. Set `image.repository` and
+  `image.tag` only if you build your own (`deploy/docker/Dockerfile`).
 
 ## Quick demo (bundled infra)
 
 Everything (Postgres+pgvector, Redis, Temporal auto-setup, MinIO) runs in-cluster:
 
 ```sh
-helm install tt deploy/helm/tamtree \
-  --set image.repository=<registry>/tamtree --set image.tag=0.1.0 \
+helm install tt oci://ghcr.io/tamtree-ai/tamtree/charts/tamtree --version 0.1.0 \
   --set secrets.rootKey="$(openssl rand -base64 32)" \
   --set secrets.jwtSecret="$(openssl rand -base64 32)"
 kubectl port-forward svc/tt-tamtree-api 8000:8000   # studio at :8000
@@ -100,8 +101,7 @@ kubectl create secret generic tamtree-prod \
   --from-literal=TAMTREE_THREADS_DATABASE_URL=postgresql+asyncpg://tamtree_threads:…@pg/tamtree \
   --from-literal=AWS_ACCESS_KEY_ID=… --from-literal=AWS_SECRET_ACCESS_KEY=…
 
-helm install tt deploy/helm/tamtree \
-  --set image.repository=<registry>/tamtree --set image.tag=0.1.0 \
+helm install tt oci://ghcr.io/tamtree-ai/tamtree/charts/tamtree --version 0.1.0 \
   --set postgresql.enabled=false --set redis.enabled=false \
   --set temporal.enabled=false --set minio.enabled=false \
   --set externalRedis.url=rediss://cache.internal:6380/0 \

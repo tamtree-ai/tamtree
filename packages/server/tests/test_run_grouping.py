@@ -280,9 +280,15 @@ async def test_the_turn_lookup_uses_the_conversation_index(
     api: httpx.AsyncClient, admin_engine: AsyncEngine
 ) -> None:
     """With seq scans priced out, the planner reaches for the index — the
-    seeded tables are too small for it to prefer one on its own."""
+    seeded tables are too small for it to prefer one on its own.
+
+    `ANALYZE` first: without fresh statistics (the table was just written,
+    and other tests share it) the planner's default estimates can rank the
+    `(workspace_id, created_at)` index or the primary key as cheap, and which
+    one wins then depends on timing."""
     s = await _seeded(api, admin_engine)
     async with admin_engine.begin() as conn:
+        await conn.execute(text("ANALYZE runs"))
         await conn.execute(text("SET LOCAL enable_seqscan = off"))
         plan = (
             await conn.execute(

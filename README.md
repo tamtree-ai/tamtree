@@ -1,4 +1,19 @@
-# Tamtree
+<p align="center">
+  <img src="packages/frontend/public/favicon.svg" alt="Tamtree logo" width="88" height="88">
+</p>
+
+<h1 align="center">Tamtree</h1>
+
+<p align="center">
+  <strong>Durable workflows and AI agent crews, with people in the loop. Self-hosted.</strong>
+</p>
+
+<p align="center">
+  <a href="https://github.com/tamtree-ai/tamtree/actions/workflows/ci.yml?query=branch%3Amain"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/tamtree-ai/tamtree/ci.yml?branch=main&label=CI"></a>
+  <a href="#license"><img alt="License: FSL-1.1-ALv2, Apache-2.0 after two years" src="https://img.shields.io/badge/license-FSL--1.1--ALv2%20%E2%86%92%20Apache--2.0-blue"></a>
+  <a href="https://docs.tamtree.io/"><img alt="Docs" src="https://img.shields.io/badge/docs-docs.tamtree.io-ea580c"></a>
+  <a href="https://github.com/tamtree-ai/tamtree/discussions"><img alt="GitHub Discussions" src="https://img.shields.io/github/discussions/tamtree-ai/tamtree"></a>
+</p>
 
 **Tamtree** is an agent-first workflow orchestrator. Build durable pipelines
 and AI agent crews in a visual editor, keep a person in the loop where it
@@ -10,6 +25,21 @@ nothing capped or locked. Fair source: see [License](#license).
 > addition, with a deprecation release before anything is removed; see
 > [Compatibility promises](https://docs.tamtree.io/self-hosting/keep-it-running/compatibility/). [CHANGELOG.md](CHANGELOG.md)
 > lists every change.
+
+## Why Tamtree
+
+- **Runs that don't get lost.** Every workflow runs on Temporal, so a run
+  survives restarts and deploys, and can wait days for a webhook or a person.
+- **Pipelines and agent crews in one engine.** Mix fixed steps and AI agents
+  in the same flow, with the same triggers, retries, logs and costs.
+- **People in the loop.** Any step can stop for an approval or an answer and
+  carry on when it arrives.
+- **Evaluations that gate releases.** Guardrails check inputs and outputs, and
+  a version whose evaluation suite fails does not go live.
+- **MCP both ways.** Agents use MCP servers as tools, and Tamtree serves your
+  flows to other agents as an MCP server.
+- **Yours to run.** Self-hosted with Docker Compose or Helm, your choice of
+  model provider (local models included), and nothing capped or locked.
 
 ## Quickstart
 
@@ -78,6 +108,15 @@ their first pull request. Everyone taking part follows the
 **Found a security problem?** Please report it privately, as
 [SECURITY.md](SECURITY.md) describes, not in a public issue.
 
+## Community
+
+- **Questions and ideas:** [GitHub Discussions](https://github.com/tamtree-ai/tamtree/discussions)
+- **Bugs and feature requests:** [Issues](https://github.com/tamtree-ai/tamtree/issues/new/choose)
+- **Docs:** <https://docs.tamtree.io/>
+- **Website:** <https://www.tamtree.io/>
+
+If Tamtree is useful to you, star the repository to follow new releases.
+
 ## License
 
 Tamtree is **fair source**: free to install, modify and run, including in
@@ -102,3 +141,7 @@ for anything else, email tamtreeio@gmail.com.
 The name and logo are trademarks: see [TRADEMARKS.md](TRADEMARKS.md).
 Plain-language answers for companies, agencies, plugin authors and embedders:
 [Licensing FAQ](https://docs.tamtree.io/get-started/licensing/).
+
+## Star history
+
+<a href="https://star-history.com/#tamtree-ai/tamtree&Date"><img alt="Star history of tamtree-ai/tamtree" src="https://api.star-history.com/svg?repos=tamtree-ai/tamtree&type=Date" width="600"></a>

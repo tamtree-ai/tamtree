@@ -6,7 +6,7 @@
 
 COMPOSE := docker compose -f deploy/docker/docker-compose.dev.yml
 
-.PHONY: help bootstrap infra infra-down code-exec code-exec-down dev worker worker-runs worker-system kill-workers provision-roles migration migration-heads migration-heads-check migrations-check edition-check gates test lint ci coverage license-audit deps-audit ci-smoke perf-seed perf-check kernel-smoke conformance security-smoke clients clients-check studio-types studio-types-check schemas schemas-check plugins-recycle plugins-requirements-check journey clean monitoring-sync monitoring-sync-check wheels public-wheels-check publish-check publish-wheels setup-compose setup-helm setup-ls setup-down
+.PHONY: help bootstrap infra infra-down code-exec code-exec-down dev worker worker-runs worker-system kill-workers provision-roles migration migration-heads migration-heads-check migrations-check edition-check internal-refs-check gates test lint ci coverage license-audit deps-audit ci-smoke perf-seed perf-check kernel-smoke conformance security-smoke clients clients-check studio-types studio-types-check schemas schemas-check plugins-recycle plugins-requirements-check journey clean monitoring-sync monitoring-sync-check wheels public-wheels-check publish-check publish-wheels setup-compose setup-helm setup-ls setup-down
 
 # A bare `make` lists the targets rather than running the first one — nobody
 # wants `make` to mean `make bootstrap` by accident. Every target's `## text`
@@ -232,6 +232,7 @@ lint: ## ruff + mypy + import-linter + migration history + pnpm lint/typecheck
 	uv run lint-imports
 	$(MAKE) --no-print-directory migrations-check
 	$(MAKE) --no-print-directory edition-check
+	$(MAKE) --no-print-directory internal-refs-check
 	pnpm lint
 	pnpm typecheck
 
@@ -244,6 +245,11 @@ migrations-check: ## fail if this branch edits a migration already on origin/mai
 # never names them, so this tree builds, tests and ships on its own.
 edition-check: ## the core names no extension and no hosted deployment
 	python3 scripts/check_edition_boundary.py
+
+# Published text says things in plain language: no spec section, task,
+# decision or review codes that a reader of this repository cannot look up.
+internal-refs-check: ## published text cites no internal codes
+	python3 scripts/check_internal_refs.py
 
 test: ## pytest + the JS test suites
 	uv run pytest

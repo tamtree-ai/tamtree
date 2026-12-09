@@ -32,11 +32,13 @@ from tamtree_plugin_sdk import NodeManifest
 from tamtree_plugin_sdk.groups import GROUP_NODES
 from tamtree_server.app import create_app
 from tamtree_server.auth import mint_visitor_token
+from tamtree_server.conversation_queue import crew_workflow_id
 from tamtree_server.events import RedisRunEventStream
 from tamtree_server.flowprovider import PostgresFlowProvider
 from tamtree_server.ratelimit import KeyRateLimiter
 from tamtree_server.runstore import PostgresRunStore
 from tamtree_server.v1 import V1Deps
+from temporalio.api.enums.v1 import EventType
 from temporalio.contrib.pydantic import pydantic_data_converter
 from temporalio.testing import WorkflowEnvironment
 
@@ -300,6 +302,7 @@ async def _wait_run_status(
 ) -> None:
     # 30 s at most: returns as soon as the status lands. 10 s was enough alone
     # but not under a full `-n auto` run, where the crew worker shares the box.
+    row = None
     for _ in range(600):
         async with engine.begin() as conn:
             await conn.execute(
@@ -311,7 +314,25 @@ async def _wait_run_status(
         if row is not None and row.status == status:
             return
         await asyncio.sleep(0.05)
-    raise AssertionError(f"run {run_id} never reached status {status!r}")
+    last = row.status if row is not None else None
+    raise AssertionError(f"run {run_id} never reached status {status!r} (last: {last!r})")
+
+
+async def _wait_crew_parked(env: WorkflowEnvironment, workflow_id: str) -> None:
+    """Until the crew is parked on a person: its wait's timeout timer exists.
+
+    A chat crew's park writes nothing to `runs`, so the row reads `running`
+    from the first segment on. A Stop sent then can land as the segment
+    activity completes, and the time-skipping test server rejects that
+    activity cancel (`ACTIVITY_UNKNOWN`) and never retries the workflow task,
+    so the run stays `running`. The timer is started only once parked."""
+    handle = env.client.get_workflow_handle(workflow_id)
+    for _ in range(600):
+        history = await handle.fetch_history()
+        if any(ev.event_type == EventType.EVENT_TYPE_TIMER_STARTED for ev in history.events):
+            return
+        await asyncio.sleep(0.05)
+    raise AssertionError(f"workflow {workflow_id} never parked")
 
 
 def _parse_sse(payload: str) -> list[dict[str, str]]:
@@ -977,8 +998,9 @@ async def test_cancel_accepts_owning_visitor_and_stops_a_parked_run(
     `runs.status` (only the pipeline approval-gate path does that); the
     time-skipping test server would otherwise race straight through that
     timeout to `succeeded` before the test gets to cancel, so the park is
-    held open with `auto_time_skipping_disabled` and confirmed non-terminal
-    via `runs.status` (`running`, not `awaiting_human`) instead."""
+    held open with `auto_time_skipping_disabled`, confirmed non-terminal
+    via `runs.status` (`running`, not `awaiting_human`), and confirmed parked
+    in the workflow history before the Stop is sent."""
     api, engine, ws, _app = parked_stack
     flow_id = await _crew_flow(api, ws)
     widget_id = await _make_widget(engine, ws, flow_id, origins=[ORIGIN])
@@ -998,6 +1020,7 @@ async def test_cancel_accepts_owning_visitor_and_stops_a_parked_run(
         assert message.status_code == 202, message.text
         run_id = message.json()["run_id"]
         await _wait_run_status(engine, ws, run_id, "running")
+        await _wait_crew_parked(temporal_env, crew_workflow_id(conversation_id, run_id))
 
         resp = await api.post(
             f"/v1/widgets/{widget_id}/cancel", json={"run_id": run_id}, headers=auth

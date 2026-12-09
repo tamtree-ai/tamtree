@@ -279,27 +279,39 @@ async def test_conversation_filter_rejects_a_malformed_id(api: httpx.AsyncClient
 async def test_the_turn_lookup_uses_the_conversation_index(
     api: httpx.AsyncClient, admin_engine: AsyncEngine
 ) -> None:
-    """With seq scans priced out, the planner reaches for the index — the
-    seeded tables are too small for it to prefer one on its own.
+    """The planner reaches for the index when it is the only one that narrows
+    the lookup to the conversation.
 
-    `ANALYZE` first: without fresh statistics (the table was just written,
-    and other tests share it) the planner's default estimates can rank the
-    `(workspace_id, created_at)` index or the primary key as cheap, and which
-    one wins then depends on timing."""
+    With a handful of rows in the workspace, every `(workspace_id, …)` index
+    costs the same and which one wins is a coin toss. So the workspace gets a
+    busy second conversation (copies of chat B's turn, inside a transaction
+    that is rolled back) and fresh statistics: only the conversation index
+    then avoids reading chat B's rows, and the choice is no longer close."""
     s = await _seeded(api, admin_engine)
-    async with admin_engine.begin() as conn:
+    async with admin_engine.connect() as conn, conn.begin() as tx:
+        await conn.execute(
+            text(
+                "INSERT INTO runs SELECT (jsonb_populate_record(r, jsonb_build_object("
+                "'id', gen_random_uuid(), 'idempotency_key', NULL))).*"
+                " FROM runs r, generate_series(1, 2000) WHERE r.id = :b1"
+            ),
+            {"b1": s["b1"]},
+        )
         await conn.execute(text("ANALYZE runs"))
         await conn.execute(text("SET LOCAL enable_seqscan = off"))
-        plan = (
-            await conn.execute(
-                text(
-                    "EXPLAIN SELECT count(*) FROM runs t WHERE t.workspace_id = :ws"
-                    " AND t.conversation_id = :conv AND t.id <= :id"
-                ),
-                {"ws": s["ws"], "conv": s["chat_a"], "id": s["a"][1]},
-            )
-        ).scalars()
-        assert "runs_workspace_conversation_idx" in "\n".join(plan)
+        plan = "\n".join(
+            (
+                await conn.execute(
+                    text(
+                        "EXPLAIN SELECT count(*) FROM runs t WHERE t.workspace_id = :ws"
+                        " AND t.conversation_id = :conv AND t.id <= :id"
+                    ),
+                    {"ws": s["ws"], "conv": s["chat_a"], "id": s["a"][1]},
+                )
+            ).scalars()
+        )
+        await tx.rollback()
+    assert "runs_workspace_conversation_idx" in plan, plan
 
 
 # -- The grouped list ------------------------------------------------------

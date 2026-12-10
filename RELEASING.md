@@ -14,8 +14,17 @@ Helm chart to GHCR and creates a GitHub Release from `CHANGELOG.md`.
    `ghcr.io/<owner>/<repo>:X.Y.Z` and `:latest`.
 3. **Helm chart** — `helm package` then `helm push` to
    `oci://ghcr.io/<owner>/<repo>/charts`.
-4. **GitHub Release** — extracts the `## [X.Y.Z]` section of `CHANGELOG.md` as
-   the release notes and attaches the packaged chart `.tgz`.
+4. **Compose bundle** — `scripts/release_bundle.py` packs `deploy/docker` and
+   `deploy/monitoring` as `tamtree-docker.tar.gz`, with the Compose files pinned
+   to `ghcr.io/<owner>/<repo>:X.Y.Z` and no build block, then checks that it
+   resolves without the source tree. The docs' install page downloads it from
+   `releases/latest/download/tamtree-docker.tar.gz`, so keep the name.
+5. **GitHub Release** — extracts the `## [X.Y.Z]` section of `CHANGELOG.md` as
+   the release notes and attaches the packaged chart `.tgz` and the bundle.
+
+**First release only:** GHCR creates the image and chart packages as private.
+Make both public once (org → Packages → `tamtree` and `tamtree/charts/tamtree`
+→ Package settings → Change visibility), or nobody else can pull them.
 
 ## Credentials
 

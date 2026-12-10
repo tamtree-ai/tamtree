@@ -1,7 +1,8 @@
 name: release
 
 # Release automation: on a `v*.*.*` tag, publish the production image and
-# the Helm chart to GHCR and cut a GitHub Release from CHANGELOG.md. GHCR auth
+# the Helm chart to GHCR and cut a GitHub Release from CHANGELOG.md, with the
+# chart and the Compose bundle (tamtree-docker.tar.gz) attached. GHCR auth
 # uses the built-in GITHUB_TOKEN — no external registry credentials are needed.
 # `workflow_dispatch` runs a build-only dry run (nothing is pushed or released).
 #
@@ -115,6 +116,26 @@ jobs:
           helm push "/tmp/chart/tamtree-${{ steps.version.outputs.version }}.tgz" \
             "oci://${REGISTRY}/${GITHUB_REPOSITORY,,}/charts"
 
+      # The Compose bundle: deploy/docker + deploy/monitoring, pinned to this
+      # release's image, so a user can run a release without the source code.
+      # Built and checked on a dry run too; attached only on a tag.
+      - name: Build the Compose bundle
+        run: |
+          python3 scripts/release_bundle.py --version "${{ steps.version.outputs.version }}" \
+            --image "${{ steps.repo.outputs.image }}" --out /tmp/bundle
+
+      - name: Check the Compose bundle resolves without the source tree
+        run: |
+          mkdir /tmp/bundle/x && tar xzf /tmp/bundle/tamtree-docker.tar.gz -C /tmp/bundle/x
+          cd /tmp/bundle/x/tamtree/deploy/docker
+          cp .env.example .env
+          printf 'TAMTREE_ROOT_KEY=check\nTAMTREE_JWT_SECRET=check\n' >> .env
+          docker compose config -q
+          docker compose -f docker-compose.yml -f docker-compose.scale.yml config -q
+          image="$(docker compose config --images | grep '/tamtree:' | sort -u)"
+          test "$image" = "${{ steps.repo.outputs.image }}:${{ steps.version.outputs.version }}"
+          echo "bundle runs $image"
+
       - name: Extract the changelog section for this version
         id: notes
         run: |
@@ -134,4 +155,5 @@ jobs:
           gh release create "${GITHUB_REF_NAME}" \
             --title "${GITHUB_REF_NAME}" \
             --notes-file /tmp/release-notes.md \
-            "/tmp/chart/tamtree-${{ steps.version.outputs.version }}.tgz"
+            "/tmp/chart/tamtree-${{ steps.version.outputs.version }}.tgz" \
+            /tmp/bundle/tamtree-docker.tar.gz

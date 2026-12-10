@@ -116,7 +116,10 @@ orchestrator you can self-host. Everything below is in it.
 - **Self-hosting.** A production Docker image, a `tamtree all` supervisor, a
   Docker Compose stack with profiles, and a Helm chart (a Deployment per role,
   KEDA worker autoscaling, bundled or external infrastructure, S3 object
-  storage for multiple nodes). `make setup-compose TAG=<tag>` and
+  storage for multiple nodes). Each release publishes the image and chart on
+  GHCR and attaches `tamtree-docker.tar.gz`, the Compose files pinned to that
+  image, so a release runs without the source code; the chart pulls the GHCR
+  image by default. `make setup-compose TAG=<tag>` and
   `make setup-helm TAG=<tag>` run any release side by side with an existing
   install.
 - **Operations.** Run traces can go to an observability platform you already

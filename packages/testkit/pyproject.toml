@@ -9,7 +9,7 @@ dependencies = [
     "tamtree-engine",
     "tamtree-ai",
     "tamtree-nodes",
-    "temporalio==1.30.0",
+    "temporalio==1.38.0",
     "pytest>=8",
 ]
 

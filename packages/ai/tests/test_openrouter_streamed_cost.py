@@ -186,14 +186,15 @@ async def test_concurrent_streams_do_not_read_each_other_s_cost() -> None:
     assert [record["cost_usd"] for record in records] == [Decimal(str(cost)) for cost in costs]
 
 
-async def test_litellm_still_drops_the_streamed_cost_itself(openrouter: Any) -> None:
-    """The upstream behaviour this compensates for, pinned.
+async def test_litellm_now_delivers_the_streamed_cost_itself(openrouter: Any) -> None:
+    """The upstream behaviour the capture compensated for, pinned.
 
-    Iterating a streamed OpenRouter call directly — no capture — must still find
-    no `cost` on the usage frame litellm hands back, while the token counts
-    arrive intact. When a litellm bump makes this fail, the capture has become
-    redundant: `_stream_turn` already prefers the direct read, so the fix is to
-    delete `openrouter_cost.py` and this test, not to keep both running.
+    Up to litellm 1.91.0 the usage frame of a streamed OpenRouter call carried no
+    `cost`. 1.100.5 (the CVE-2026-114612 bump) delivers it, so the capture in
+    `openrouter_cost.py` is now redundant; `_stream_turn` already prefers this
+    direct read, so the two cannot disagree. Follow-up: delete
+    `openrouter_cost.py` and its wiring, then this test can go too. Until then it
+    fails if a litellm change drops the cost again.
     """
     profile = openrouter(0.00123456)
     router = build_router([ModelProfile(**profile)])
@@ -207,7 +208,7 @@ async def test_litellm_still_drops_the_streamed_cost_itself(openrouter: Any) -> 
         usage async for chunk in response if (usage := getattr(chunk, "usage", None)) is not None
     ]
     assert frames, "litellm stopped emitting a usage frame at all"
-    assert all(getattr(usage, "cost", None) is None for usage in frames)
+    assert getattr(frames[-1], "cost", None) == pytest.approx(0.00123456)
     assert (frames[-1].prompt_tokens, frames[-1].completion_tokens) == (11, 4)
 
 

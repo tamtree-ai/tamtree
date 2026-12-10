@@ -91,22 +91,41 @@ def main() -> int:
         action="store_true",
         help="also run a network-off Code step (needs the code-exec service)",
     )
+    parser.add_argument("--email", help="account to use (default: a fresh random one)")
+    parser.add_argument(
+        "--login",
+        action="store_true",
+        help=(
+            "log in to an existing --email account instead of registering one: "
+            "after the first account, sign-up is by invitation only"
+        ),
+    )
     args = parser.parse_args()
+    if args.login and not args.email:
+        parser.error("--login needs --email")
     base = args.base_url.rstrip("/")
 
     suffix = uuid.uuid4().hex[:8]
-    email = f"smoke-{suffix}@tamtree.test"
+    email = args.email or f"smoke-{suffix}@tamtree.test"
     # Mutating /api requests must carry the studio-client header.
     studio = {"X-Tamtree-Client": "studio"}
     with httpx.Client(base_url=base, timeout=30.0, verify=not args.insecure) as client:
-        # 1. Register a fresh workspace (sets the studio session cookie).
-        reg = client.post(
-            "/api/auth/register",
-            headers=studio,
-            json={"name": "Smoke", "email": email, "password": "smoke-pw-123456"},
-        )
+        # 1. Register a fresh workspace, or log in to an existing one (either
+        #    sets the studio session cookie).
+        if args.login:
+            reg = client.post(
+                "/api/auth/login",
+                headers=studio,
+                json={"email": email, "password": "smoke-pw-123456"},
+            )
+        else:
+            reg = client.post(
+                "/api/auth/register",
+                headers=studio,
+                json={"name": "Smoke", "email": email, "password": "smoke-pw-123456"},
+            )
         reg.raise_for_status()
-        print(f"registered {email}")
+        print(f"{'logged in as' if args.login else 'registered'} {email}")
 
         # The session cookie is issued `Secure` whenever TAMTREE_ENV=prod, which
         # is the shipped Compose default — so an HTTP client will not send it

@@ -484,7 +484,7 @@ jobs:
           path: /tmp
       - run: docker load --input /tmp/tamtree-image.tar
       - name: Scan for HIGH/CRITICAL with a known fix
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # 0.35.0 (immutable release)
         with:
           image-ref: tamtree:ci
           format: table

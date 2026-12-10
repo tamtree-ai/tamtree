@@ -20,7 +20,11 @@ write() {
 		return
 	fi
 	printf '%s\n' "$value" >"$name.txt"
-	chmod 600 "$name.txt"
+	# 644, not 600: Compose mounts these files into the containers with their
+	# host mode, and the app runs as its own non-root user, which a 600 file
+	# owned by whoever ran this script locks out on Linux. The directory stays
+	# 700 (below), so other users on the host still cannot reach them.
+	chmod 644 "$name.txt"
 	echo "  + $name.txt"
 }
 

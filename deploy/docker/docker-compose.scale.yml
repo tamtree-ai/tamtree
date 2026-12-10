@@ -36,8 +36,12 @@ x-app-env: &app-env
   OR_SITE_URL: ${OR_SITE_URL:-https://tamtree.dev}
   OR_APP_NAME: ${OR_APP_NAME:-Tamtree}
   TAMTREE_PUBLIC_URL: ${TAMTREE_PUBLIC_URL:-http://localhost:8000}
-  TAMTREE_ROOT_KEY: ${TAMTREE_ROOT_KEY:?set TAMTREE_ROOT_KEY in deploy/docker/.env (see .env.example)}
-  TAMTREE_JWT_SECRET: ${TAMTREE_JWT_SECRET:?set TAMTREE_JWT_SECRET in deploy/docker/.env (see .env.example)}
+  # Required: TAMTREE_ENV=prod refuses to boot without a strong key and
+  # secret. Not `:?` here: the prod overlay supplies them as files
+  # (TAMTREE_*_FILE) and leaves these empty, and a `:?` guard would stop
+  # `compose up` before the overlay applies.
+  TAMTREE_ROOT_KEY: ${TAMTREE_ROOT_KEY:-}
+  TAMTREE_JWT_SECRET: ${TAMTREE_JWT_SECRET:-}
   TAMTREE_EGRESS_BLOCK_PRIVATE: ${TAMTREE_EGRESS_BLOCK_PRIVATE:-true}
   # Every role that can run code reaches the base file's `code-exec` service.
   TAMTREE_CODE_EXECUTOR_URL: ${TAMTREE_CODE_EXECUTOR_URL-code-exec:50061}

@@ -205,6 +205,11 @@ jobs:
     name: Compose smoke (up → health → scripted run)
     needs: build-image
     runs-on: ubuntu-latest
+    # Job-wide: every `docker compose` call interpolates the whole file, so
+    # the later steps (the plugin check, the log dump) need the secrets too.
+    env:
+      TAMTREE_ROOT_KEY: ci-root-key-0123456789abcdef0123456789abcdef
+      TAMTREE_JWT_SECRET: ci-jwt-secret-0123456789abcdef0123456789abcdef
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
@@ -217,8 +222,6 @@ jobs:
         working-directory: deploy/docker
         env:
           TAMTREE_IMAGE: tamtree:ci
-          TAMTREE_ROOT_KEY: ci-root-key-0123456789abcdef0123456789abcdef
-          TAMTREE_JWT_SECRET: ci-jwt-secret-0123456789abcdef0123456789abcdef
         run: docker compose up -d --wait --wait-timeout 300
       - name: Scripted API flow run (register → publish → run → succeeded)
         run: uv run --with httpx python scripts/deploy_smoke.py --base-url http://localhost:8000
@@ -237,15 +240,17 @@ jobs:
       - name: Tear down
         if: always()
         working-directory: deploy/docker
-        env:
-          TAMTREE_ROOT_KEY: ci
-          TAMTREE_JWT_SECRET: ci
         run: docker compose down -v
 
   prod-compose-smoke:
     name: Prod overlay smoke (TLS → health → no leaked ports or secrets)
     needs: build-image
     runs-on: ubuntu-latest
+    # Job-wide: prod refuses the default database owner password, secrets/
+    # init.sh writes postgres_password from it, and every compose call
+    # (up, log dump, tear-down) interpolates the whole file.
+    env:
+      POSTGRES_PASSWORD: ci-postgres-password-0123456789abcdef
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
@@ -346,6 +351,11 @@ jobs:
     name: Restore smoke (seed → back up → destroy → restore → assert)
     needs: build-image
     runs-on: ubuntu-latest
+    # Job-wide: prod refuses the default database owner password, secrets/
+    # init.sh writes postgres_password from it, and every compose call
+    # (up, log dump, tear-down) interpolates the whole file.
+    env:
+      POSTGRES_PASSWORD: ci-postgres-password-0123456789abcdef
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
@@ -484,7 +494,7 @@ jobs:
           path: /tmp
       - run: docker load --input /tmp/tamtree-image.tar
       - name: Scan for HIGH/CRITICAL with a known fix
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # 0.35.0 (immutable release)
         with:
           image-ref: tamtree:ci
           format: table

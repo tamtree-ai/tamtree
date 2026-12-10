@@ -121,7 +121,7 @@ ARG DENO_SHA256_AMD64=8101865641cbede56f08ad19c0a67a87df84bce127fee0d3e3e1f74677
 ARG DENO_SHA256_ARM64=753937db98a4b56cbbbd26e8f00eb4b789191a229afec93f74bcfa4e79bc2c8b
 ARG TARGETARCH
 RUN set -eux; \
-    apt-get update && apt-get install -y --no-install-recommends ca-certificates curl unzip; \
+    apt-get update && apt-get upgrade -y && apt-get install -y --no-install-recommends ca-certificates curl unzip; \
     case "$TARGETARCH" in \
       amd64) target=x86_64-unknown-linux-gnu; sha="$DENO_SHA256_AMD64" ;; \
       arm64) target=aarch64-unknown-linux-gnu; sha="$DENO_SHA256_ARM64" ;; \

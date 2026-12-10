@@ -34,9 +34,13 @@ step "0/7 secrets and a clean stack"
 docker compose --profile backup down -v >/dev/null 2>&1 || true
 docker compose up -d --wait --wait-timeout 420
 
+# One account for both API passes: after the first account, sign-up is by
+# invitation only, so the post-restore pass logs in to the restored one.
+SMOKE_EMAIL="restore-smoke@tamtree.test"
+
 step "1/7 seed: a real flow run through the public API"
 uv run --with httpx python "${REPO_ROOT}/scripts/deploy_smoke.py" \
-  --base-url "${TAMTREE_PUBLIC_URL}" --insecure
+  --base-url "${TAMTREE_PUBLIC_URL}" --insecure --email "${SMOKE_EMAIL}"
 
 BEFORE_FLOWS="$(psql_app 'SELECT count(*) FROM flows')"
 BEFORE_USERS="$(psql_app 'SELECT count(*) FROM users')"
@@ -96,7 +100,7 @@ echo "restored: flows=${AFTER_FLOWS} users=${AFTER_USERS} runs=${AFTER_RUNS} run
 
 step "7/7 the restored system serves traffic"
 uv run --with httpx python "${REPO_ROOT}/scripts/deploy_smoke.py" \
-  --base-url "${TAMTREE_PUBLIC_URL}" --insecure
+  --base-url "${TAMTREE_PUBLIC_URL}" --insecure --email "${SMOKE_EMAIL}" --login
 
 printf '\n\033[1;32mRESTORE SMOKE PASS\033[0m — destroyed and restored: %s flows, %s users, %s runs, %s run_events, %s objects\n' \
   "${AFTER_FLOWS}" "${AFTER_USERS}" "${AFTER_RUNS}" "${AFTER_EVENTS}" "${AFTER_OBJECTS}"

@@ -6,7 +6,7 @@ requires-python = ">=3.12"
 license = "FSL-1.1-ALv2"
 dependencies = [
     "tamtree-kernel",
-    "litellm",
+    "litellm>=1.100.4",  # CVE-2026-114612
     "langchain-core",
     "jsonschema>=4.23",
     "deepagents>=0.6.12",

@@ -7,7 +7,7 @@ license = "Apache-2.0"
 # The SDK facade and the model runtime, and nothing else. A plugin that needed
 # `tamtree-server` would not be a plugin — that is what import-linter Rule 7 and
 # this dependency list say between them.
-dependencies = ["tamtree-plugin-sdk", "fastembed>=0.4"]
+dependencies = ["tamtree-plugin-sdk", "fastembed>=0.9.1"]
 
 # Registration is conditional (no fastembed ⇒ no provider), so the entry point
 # is a `tamtree.plugins` callable rather than a family entry point naming an

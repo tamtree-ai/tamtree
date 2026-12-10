@@ -92,9 +92,12 @@ x-app-env: &app-env
   OR_SITE_URL: ${OR_SITE_URL:-https://tamtree.dev}
   OR_APP_NAME: ${OR_APP_NAME:-Tamtree}
   TAMTREE_PUBLIC_URL: ${TAMTREE_PUBLIC_URL:-http://localhost:8000}
-  # Prod boot refuses auto-generated / short values: supply real ones.
-  TAMTREE_ROOT_KEY: ${TAMTREE_ROOT_KEY:?set TAMTREE_ROOT_KEY in deploy/docker/.env (see .env.example)}
-  TAMTREE_JWT_SECRET: ${TAMTREE_JWT_SECRET:?set TAMTREE_JWT_SECRET in deploy/docker/.env (see .env.example)}
+  # Required: TAMTREE_ENV=prod refuses to boot without a strong key and
+  # secret. Not `:?` here: the prod overlay supplies them as files
+  # (TAMTREE_*_FILE) and leaves these empty, and a `:?` guard would stop
+  # `compose up` before the overlay applies.
+  TAMTREE_ROOT_KEY: ${TAMTREE_ROOT_KEY:-}
+  TAMTREE_JWT_SECRET: ${TAMTREE_JWT_SECRET:-}
   TAMTREE_EGRESS_BLOCK_PRIVATE: ${TAMTREE_EGRESS_BLOCK_PRIVATE:-true}
 
   # ---- settings that exist in code and used to exist in no deploy artifact --
@@ -470,7 +473,10 @@ services:
   # compose file — see secrets/README.md. MinIO is AGPL-3.0 and runs as a
   # separate process; the app links only Apache-2.0 S3 client code.
   minio:
-    image: minio/minio:RELEASE.2025-09-07T16-13-09Z
+    # Chainguard's build, pinned by digest: MinIO no longer publishes images.
+    # Runs as uid 65532; the image's /data is writable by it, so a fresh named
+    # volume works as-is.
+    image: cgr.dev/chainguard/minio@sha256:a297e7c5e7f9f28dc7915cccf952f9a0acda26a1e22f667a502b1c751eee7096
     profiles: ["minio"]
     command: ["server", "/data"] # no --console-address: the console stays off
     environment:

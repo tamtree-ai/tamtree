@@ -246,6 +246,11 @@ jobs:
     name: Prod overlay smoke (TLS → health → no leaked ports or secrets)
     needs: build-image
     runs-on: ubuntu-latest
+    # Job-wide: prod refuses the default database owner password, secrets/
+    # init.sh writes postgres_password from it, and every compose call
+    # (up, log dump, tear-down) interpolates the whole file.
+    env:
+      POSTGRES_PASSWORD: ci-postgres-password-0123456789abcdef
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
@@ -346,6 +351,11 @@ jobs:
     name: Restore smoke (seed → back up → destroy → restore → assert)
     needs: build-image
     runs-on: ubuntu-latest
+    # Job-wide: prod refuses the default database owner password, secrets/
+    # init.sh writes postgres_password from it, and every compose call
+    # (up, log dump, tear-down) interpolates the whole file.
+    env:
+      POSTGRES_PASSWORD: ci-postgres-password-0123456789abcdef
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6

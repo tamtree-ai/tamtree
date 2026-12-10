@@ -3959,7 +3959,7 @@ wheels = [
 
 [[package]]
 name = "tamtree"
-version = "0.1.0.dev0"
+version = "0.1.0"
 source = { virtual = "." }
 dependencies = [
     { name = "tamtree-ai" },

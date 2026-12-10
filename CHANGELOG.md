@@ -10,7 +10,7 @@ section as the GitHub Release notes (see `RELEASING.md`).
 
 ## [Unreleased]
 
-## [0.1.0] - unreleased
+## [0.1.0] - 2026-12-10
 
 First public release of the Tamtree community edition: an agent-first workflow
 orchestrator you can self-host. Everything below is in it.

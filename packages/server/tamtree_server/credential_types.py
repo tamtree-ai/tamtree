@@ -292,7 +292,9 @@ _CONNECTOR_TYPES: dict[str, CredentialTypeSpec] = {
                 label="Service account key (JSON)",
                 secret=True,
                 required=True,
-                placeholder='{"type": "service_account", "project_id": "…", …}',
+                # Not a JSON sample: a `"type": "service_account"` pair here is
+                # what image secret scanners match as a leaked GCP key.
+                placeholder="Paste the JSON key file you downloaded from Google Cloud",
             ),
         ],
     ),

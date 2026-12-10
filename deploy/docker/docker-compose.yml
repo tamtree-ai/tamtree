@@ -473,7 +473,10 @@ services:
   # compose file — see secrets/README.md. MinIO is AGPL-3.0 and runs as a
   # separate process; the app links only Apache-2.0 S3 client code.
   minio:
-    image: minio/minio:RELEASE.2025-09-07T16-13-09Z
+    # Chainguard's build, pinned by digest: MinIO no longer publishes images.
+    # Runs as uid 65532; the image's /data is writable by it, so a fresh named
+    # volume works as-is.
+    image: cgr.dev/chainguard/minio@sha256:a297e7c5e7f9f28dc7915cccf952f9a0acda26a1e22f667a502b1c751eee7096
     profiles: ["minio"]
     command: ["server", "/data"] # no --console-address: the console stays off
     environment:

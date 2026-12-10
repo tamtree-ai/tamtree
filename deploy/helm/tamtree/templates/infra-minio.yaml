@@ -37,6 +37,10 @@ spec:
         {{- include "tamtree.selectorLabels" . | nindent 8 }}
         app.kubernetes.io/component: minio
     spec:
+      # The image runs as uid 65532 (not root), so the data volume must be
+      # group-writable by it; most provisioners create volumes root-owned.
+      securityContext:
+        fsGroup: 65532
       containers:
         - name: minio
           image: {{ .Values.minio.image }}
@@ -133,13 +137,13 @@ spec:
                 secretKeyRef:
                   name: {{ include "tamtree.secretName" . }}
                   key: AWS_SECRET_ACCESS_KEY
-          command:
-            - sh
-            - -c
-            - |
-              until mc alias set tt http://{{ include "tamtree.fullname" . }}-minio:9000 \
-                "$MC_USER" "$MC_PASSWORD" >/dev/null 2>&1; do
-                echo "waiting for minio..."; sleep 2;
-              done
-              mc mb --ignore-existing tt/{{ .Values.config.objectStore.bucket }}
+            # mc reads an alias from MC_HOST_<name>. Kubernetes expands $(VAR)
+            # from the entries above, so the credentials stay in the Secret and
+            # off the command line. The client image has no shell to loop
+            # until MinIO is up: a failed attempt fails the pod and the Job's
+            # backoffLimit retries it. The URL form needs a URL-safe password;
+            # the generated one is alphanumeric.
+            - name: MC_HOST_tt
+              value: "http://$(MC_USER):$(MC_PASSWORD)@{{ include "tamtree.fullname" . }}-minio:9000"
+          args: ["mb", "--ignore-existing", "tt/{{ .Values.config.objectStore.bucket }}"]
 {{- end -}}

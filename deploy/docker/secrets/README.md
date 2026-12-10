@@ -36,8 +36,12 @@ preserved, so do not add any.
 
 ```sh
 chmod 700 deploy/docker/secrets
-chmod 600 deploy/docker/secrets/*.txt
+chmod 644 deploy/docker/secrets/*.txt
 ```
+
+The directory is what keeps other host users out. The files themselves must be
+readable by the containers' own non-root users: Compose mounts them with their
+host mode, so a 600 file owned by you cannot be read by the app on Linux.
 
 Everything in here except this README and `init.sh` is gitignored. Check before
 you commit anyway; the cost of being wrong once is a key rotation.

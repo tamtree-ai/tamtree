@@ -544,15 +544,20 @@ def test_an_explicit_minio_password_is_still_honoured() -> None:
 
 def test_the_bucket_job_does_not_put_credentials_on_a_command_line() -> None:
     """An argv is visible in `kubectl describe job` and in the node's process
-    table, so the mc client takes its credentials through the environment."""
-    for doc in _kinds("Job"):
-        if "minio-bucket" not in doc["metadata"]["name"]:
-            continue
+    table, so the mc client takes its credentials through the environment:
+    MC_HOST_tt is built from the Secret-backed entries by Kubernetes' $(VAR)
+    expansion, never from literal values."""
+    jobs = [d for d in _kinds("Job") if "minio-bucket" in d["metadata"]["name"]]
+    assert jobs, "no minio-bucket Job rendered"
+    for doc in jobs:
         container = doc["spec"]["template"]["spec"]["containers"][0]
-        assert "mc alias set" in " ".join(container["command"])
-        assert "$MC_PASSWORD" in " ".join(container["command"])
-        env = {e["name"] for e in container["env"]}
-        assert {"MC_USER", "MC_PASSWORD"} <= env
+        argv = " ".join(container.get("command", []) + container.get("args", []))
+        assert "PASSWORD" not in argv and "@" not in argv
+        env = {e["name"]: e for e in container["env"]}
+        assert {"MC_USER", "MC_PASSWORD"} <= env.keys()
+        assert "secretKeyRef" in env["MC_PASSWORD"]["valueFrom"]
+        assert "$(MC_USER):$(MC_PASSWORD)@" in env["MC_HOST_tt"]["value"]
+        assert container["args"][:2] == ["mb", "--ignore-existing"]
 
 
 def test_every_bundled_infra_image_is_pinned() -> None:

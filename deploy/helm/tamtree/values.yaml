@@ -521,10 +521,13 @@ minio:
   # default). PRODUCTION: set enabled=false and point config.objectStore at real
   # S3/GCS/R2 (+ credentials via existingSecret).
   enabled: true
-  # Pinned. Both were `:latest`: the pinning pass covered Compose and never
-  # came back for the chart.
-  image: minio/minio:RELEASE.2025-09-07T16-13-09Z
-  clientImage: minio/mc:RELEASE.2025-08-13T08-35-41Z
+  # Pinned by digest. MinIO no longer publishes images (minio/minio and
+  # minio/mc are gone from Docker Hub and Quay), so these are Chainguard's
+  # builds of the same software. Its free tier publishes only `:latest`, hence
+  # the digest; to update, `docker pull` the tag and pin its new digest. Both
+  # run as uid 65532 (see fsGroup) and the client image has no shell.
+  image: cgr.dev/chainguard/minio@sha256:a297e7c5e7f9f28dc7915cccf952f9a0acda26a1e22f667a502b1c751eee7096
+  clientImage: cgr.dev/chainguard/minio-client@sha256:89be4271b8d454a6757969f30dd7b3e6a1c28d06cb5a5b8cff819f6d7b717c13
   auth:
     rootUser: tamtree
     # **Empty by default.** This was `tamtree-minio-dev`, which meant

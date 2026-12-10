@@ -205,6 +205,11 @@ jobs:
     name: Compose smoke (up → health → scripted run)
     needs: build-image
     runs-on: ubuntu-latest
+    # Job-wide: every `docker compose` call interpolates the whole file, so
+    # the later steps (the plugin check, the log dump) need the secrets too.
+    env:
+      TAMTREE_ROOT_KEY: ci-root-key-0123456789abcdef0123456789abcdef
+      TAMTREE_JWT_SECRET: ci-jwt-secret-0123456789abcdef0123456789abcdef
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
@@ -217,8 +222,6 @@ jobs:
         working-directory: deploy/docker
         env:
           TAMTREE_IMAGE: tamtree:ci
-          TAMTREE_ROOT_KEY: ci-root-key-0123456789abcdef0123456789abcdef
-          TAMTREE_JWT_SECRET: ci-jwt-secret-0123456789abcdef0123456789abcdef
         run: docker compose up -d --wait --wait-timeout 300
       - name: Scripted API flow run (register → publish → run → succeeded)
         run: uv run --with httpx python scripts/deploy_smoke.py --base-url http://localhost:8000
@@ -237,9 +240,6 @@ jobs:
       - name: Tear down
         if: always()
         working-directory: deploy/docker
-        env:
-          TAMTREE_ROOT_KEY: ci
-          TAMTREE_JWT_SECRET: ci
         run: docker compose down -v
 
   prod-compose-smoke:

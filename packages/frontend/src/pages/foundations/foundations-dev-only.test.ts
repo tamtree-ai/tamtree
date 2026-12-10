@@ -105,5 +105,7 @@ describe('foundations pages are dev-only', () => {
       contents.filter((b) => b.text.includes(fingerprint)).map((b) => `${route} in ${b.file}`),
     );
     expect(offenders, 'a dev-only page shipped to production').toEqual([]);
-  });
+    // A cold `vite build` takes well over vitest's 5 s default on a loaded
+    // runner; the timeout covers the on-demand build, not the scan.
+  }, 180_000);
 });

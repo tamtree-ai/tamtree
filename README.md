@@ -25,10 +25,7 @@
 </p>
 
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset=".github/assets/readme/hero-dark.png">
-    <img alt="The Tamtree workflow editor. A refund workflow has classified a customer message with an AI step and is holding at an approval step, with Approve and Reject buttons below the canvas." src=".github/assets/readme/hero-light.png" width="900">
-  </picture>
+  <img alt="The Tamtree workflow editor. A refund workflow has classified a customer message with an AI step and is holding at an approval step, with Approve and Reject buttons below the canvas." src=".github/assets/readme/hero.png" width="900">
 </p>
 
 **Tamtree** is an agent-first workflow orchestrator. Build pipelines and AI

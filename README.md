@@ -77,60 +77,31 @@ invitation.
 
 **5. Add a model.** In the app, go to **Set up → Models** and add a profile
 for the provider you use (OpenAI, Anthropic, OpenRouter or AWS Bedrock)
-with its API key. To run models on your own machine instead, see
-[Local models](#local-models). Workflows without AI steps need no model.
+with its API key. To run models on your own machine with no key, turn on the
+bundled Ollama: see
+[Optional extras](https://docs.tamtree.io/get-started/try-it/#optional-extras).
+Workflows without AI steps need no model.
 
 **6. Run your first workflow.** Go to **Library → Templates**, install one
 (*Onboarding router* needs no model at all), open it and click **Plan run**.
 Or click **New workflow** and describe what you want: the Composer draws it
 for you.
 
-Next: [Your first workflow](https://docs.tamtree.io/get-started/first-workflow/)
-walks through building one by hand.
-
 ### Everyday commands
 
-Run these from `tamtree/deploy/docker`.
-
-| To | Run |
-|---|---|
-| Start, or apply changes to `.env` | `docker compose up -d --wait` |
-| Stop (your data is kept) | `docker compose down` |
-| See what is running | `docker compose ps -a` |
-| Follow the app's logs | `docker compose logs -f tamtree` |
-| Upgrade to the latest release | Back up, run the `curl` line from step 1 again in the folder that holds `tamtree/`, then `docker compose up -d --wait` |
-| Remove everything, data included | `docker compose down -v` |
-
-Upgrading keeps your `.env` and data, and runs the database migrations for
-you. Go one minor release at a time; see
-[Compatibility](https://docs.tamtree.io/self-hosting/keep-it-running/compatibility/)
-and [Backup and restore](https://docs.tamtree.io/self-hosting/keep-it-running/backup-restore/).
-
-### Local models
-
-Tamtree can bundle [Ollama](https://ollama.com/) so models run on your own
-machine, with no API key:
+From `tamtree/deploy/docker`:
 
 ```sh
-echo 'COMPOSE_PROFILES=local-ai' >> .env     # every compose command now includes Ollama
-docker compose up -d --wait
-docker compose exec ollama ollama pull llama3.2
+docker compose up -d --wait      # start, or apply changes to .env
+docker compose down              # stop; your data is kept
+docker compose logs -f tamtree   # follow the app's logs
 ```
 
-Then add a model profile with provider **Ollama (local)**, base URL
-`http://ollama:11434` and model `llama3.2`. The `qdrant` profile adds a
-vector store for knowledge bases the same way.
-
-### Other ways to run it
-
-- **A real server**, behind a domain with HTTPS, backups and secrets in
-  files: [deploy/docker/README.md](deploy/docker/README.md).
-- **Kubernetes:** the Helm chart, attached to each
-  [release](https://github.com/tamtree-ai/tamtree/releases/latest):
-  [deploy/helm/README.md](deploy/helm/README.md).
-- **From source**, to work on Tamtree itself: `make bootstrap`, then
-  `make dev` and `make worker`. [CONTRIBUTING.md](CONTRIBUTING.md) has the
-  details.
+To upgrade, back up, run step 1 again, then start. Upgrades, backups and
+monitoring are covered in
+[Keep it running](https://docs.tamtree.io/self-hosting/keep-it-running/).
+To run it on a server with a domain and HTTPS, on Kubernetes, or from
+source, see [Choose a setup](https://docs.tamtree.io/self-hosting/choose-a-setup/).
 
 ## See it
 
@@ -138,17 +109,17 @@ vector store for knowledge bases the same way.
   <tr>
     <td width="50%" valign="top">
       <img alt="A run of the refund workflow waiting for a person, with the request, Approve and Reject buttons, and the steps so far." src=".github/assets/readme/approval.png">
-      <p><b>People in the loop.</b> A run stops before a risky step and waits, for minutes or days, until someone approves or rejects it. Nothing is lost if the server restarts meanwhile.</p>
+      <p><b>People in the loop.</b> A run stops before a risky step and waits, for minutes or days, until someone approves or rejects it.</p>
     </td>
     <td width="50%" valign="top">
       <img alt="The refund workflow after a finished run. Each step shows a green tick and how many items passed through it; the branches that did not run are greyed out." src=".github/assets/readme/run-canvas.png">
-      <p><b>See every run on the canvas.</b> Open a past run to see the path it took, what each step received and produced, what it cost, and which checks it passed.</p>
+      <p><b>Every run on the canvas.</b> See the path a run took, what each step received and produced, and what it cost.</p>
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
       <img alt="An agent crew in the editor: a lead agent that delegates to a billing analyst and a tech investigator, with the Composer panel beside it." src=".github/assets/readme/crew.png">
-      <p><b>Agent crews.</b> A lead agent delegates to member agents, each with its own tools, skills, knowledge and model. Try it in the chat panel before you publish.</p>
+      <p><b>Agent crews.</b> A lead agent delegates to member agents, each with its own tools, skills, knowledge and model.</p>
     </td>
     <td width="50%" valign="top">
       <p><b>Also in the box</b></p>
@@ -156,10 +127,9 @@ vector store for knowledge bases the same way.
         <li>Triggers: webhooks, schedules, polling, digests, chat</li>
         <li>Code steps in Python and JavaScript</li>
         <li>Knowledge bases and agent memory</li>
-        <li>Guardrails, test cases and evaluation suites</li>
-        <li>MCP: use MCP servers as tools, and serve your workflows as one</li>
         <li>A chat widget, a REST API, and Python and TypeScript clients</li>
-        <li>Versions with diff and rollback, Git sync, audit log</li>
+        <li>Plugins built with the <a href="packages/plugin-sdk/">plugin SDK</a></li>
+        <li>Versions, Git sync, roles, audit log, metrics and traces</li>
       </ul>
     </td>
   </tr>
@@ -172,58 +142,25 @@ vector store for knowledge bases the same way.
   and can wait days for a webhook or a person.
 - **Pipelines and agent crews in one engine.** Mix fixed steps and AI agents
   in the same flow, with the same triggers, retries, logs and costs.
-- **People in the loop.** Any step can stop for an approval or an answer and
-  carry on when it arrives.
 - **Evaluations that gate releases.** Guardrails check inputs and outputs, and
   a version whose evaluation suite fails does not go live.
 - **MCP both ways.** Agents use MCP servers as tools, and Tamtree serves your
   flows to other agents as an MCP server.
-- **Yours to run.** Self-hosted with Docker Compose or Helm, your choice of
-  model provider (local models included), and nothing capped or locked.
+- **Yours to run.** Self-hosted, any model provider (local models included),
+  nothing capped or locked.
 
-## What is in it
-
-- **Workflows** that survive restarts and run for as long as they need to:
-  triggers, schedules, webhooks, retries, waits and approvals.
-- **AI agents and crews** with tools, knowledge bases, memory and skills,
-  using the model provider you choose, including local models.
-- **Trust**: guardrails on inputs and outputs, test cases, evaluation suites,
-  and gates that stop a version from going live when its evaluations fail.
-- **Embedding**: a chat widget, a REST API with generated Python and
-  TypeScript clients, and an MCP server.
-- **Extensions**: nodes, connectors, guardrails, vector stores and more,
-  built with the [plugin SDK](packages/plugin-sdk/) and installed as ordinary
-  Python packages.
-- **Operations**: multi-workspace with row-level isolation, roles and API keys,
-  an audit log, budgets and usage, Git sync, Prometheus metrics and
-  OpenTelemetry traces.
-
-> **Status:** before 1.0. The `/v1` API and plugin contracts change only by
-> addition, with a deprecation release before anything is removed; see
-> [Compatibility promises](https://docs.tamtree.io/self-hosting/keep-it-running/compatibility/).
-> [CHANGELOG.md](CHANGELOG.md) lists every change.
-
-## Documentation
-
-- **User and developer guides:** <https://docs.tamtree.io/>
-- **How it works:** [Architecture](https://docs.tamtree.io/architecture/): the
-  parts, the APIs and the ways to extend Tamtree, on one page.
-- **Repository layout:** `packages/` holds the server, workers, editor and
-  libraries; `plugins/` the bundled plugins; `clients/` the API clients;
-  `examples/` example templates and plugins; `deploy/` Docker Compose, Helm and
-  monitoring.
+**Status:** before 1.0. The `/v1` API and plugin contracts change only by
+addition ([compatibility](https://docs.tamtree.io/self-hosting/keep-it-running/compatibility/),
+[changelog](CHANGELOG.md)). How it all fits together:
+[Architecture](https://docs.tamtree.io/architecture/).
 
 ## Contributing
 
-Bug reports, ideas and pull requests are welcome.
-[CONTRIBUTING.md](CONTRIBUTING.md) explains how to run Tamtree from source and
-which checks a change has to pass. Issues labelled
-[good first issue](https://github.com/tamtree-ai/tamtree/labels/good%20first%20issue)
-are a good place to start. Contributors accept the
-[Contributor License Agreement](CONTRIBUTOR_LICENSE_AGREEMENT.md) once, on
-their first pull request. Everyone taking part follows the
-[Code of Conduct](CODE_OF_CONDUCT.md); how the project is run is in
-[GOVERNANCE.md](GOVERNANCE.md).
+Bug reports, ideas and pull requests are welcome. Start with
+[CONTRIBUTING.md](CONTRIBUTING.md) and the
+[good first issues](https://github.com/tamtree-ai/tamtree/labels/good%20first%20issue).
+You accept the [CLA](CONTRIBUTOR_LICENSE_AGREEMENT.md) once, on your first
+pull request, and follow the [Code of Conduct](CODE_OF_CONDUCT.md).
 
 **Found a security problem?** Please report it privately, as
 [SECURITY.md](SECURITY.md) describes, not in a public issue.

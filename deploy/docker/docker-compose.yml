@@ -5,13 +5,9 @@
 # Short-lived init jobs (`temporal-schema`, `temporal-namespaces`, `migrate`,
 # `provision-roles`) run once and exit.
 #
-#   Quickstart (still < 5 min):
-#     cd deploy/docker
-#     cp .env.example .env
-#     # generate the two required secrets into .env:
-#     printf 'TAMTREE_ROOT_KEY=%s\nTAMTREE_JWT_SECRET=%s\n' \
-#       "$(openssl rand -base64 32)" "$(openssl rand -base64 32)" >> .env
-#     docker compose up -d      # studio at http://localhost:8000
+#   Quickstart: see README.md in this folder. To just try Tamtree, use the
+#   release bundle (tamtree-docker.tar.gz on the Releases page): it runs the
+#   published image, so there is nothing to clone or build.
 #
 # Additive profiles (compose --profile <name>): `local-ai` (Ollama), `qdrant`
 # (external vector store). BYO-external = point the *_URL env at your own
@@ -201,6 +197,10 @@ x-app-env: &app-env
   # plugin set needs to this anchor — they must reach api and worker alike, and
   # the anchor is what guarantees that.
 
+# The Tamtree image, shared by every app role. In a git clone this builds it
+# from source (the first `up` takes several minutes); set TAMTREE_IMAGE in .env
+# to run a published release instead, e.g. ghcr.io/tamtree-ai/tamtree:0.1.0.
+# The release bundle replaces this block with that published image.
 x-app-build: &app-build
   build:
     context: ../..

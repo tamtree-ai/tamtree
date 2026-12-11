@@ -1,12 +1,23 @@
 # Tamtree — Docker Compose deployment
 
-Two Compose files live here:
+> **Just trying Tamtree?** Use the release bundle from the
+> [main README's Quick start](../../README.md#quick-start). It runs the
+> published image `ghcr.io/tamtree-ai/tamtree`, with nothing to clone or build.
+
+The Compose files here:
 
 | File | Purpose |
 |---|---|
 | `docker-compose.dev.yml` | **Infra-only** dev stack (postgres, redis, temporal, mailpit) — the app runs from source via `make dev`. |
-| `docker-compose.yml` | **Production** stack — the app runs from the built image. `docker compose up` = the 4-container base. |
+| `docker-compose.yml` | **Production** stack — the app runs from the Tamtree image. `docker compose up` = the 4-container base. |
+| `docker-compose.prod.yml` | **Production overlay** — TLS through Caddy, secrets as files, limits, backups. Always used together with `docker-compose.yml`. |
 | `docker-compose.scale.yml` | **Scale overlay** — splits the app into one container per role on a single host. |
+
+**Which image runs.** In a git clone, `docker-compose.yml` builds the image
+from source as `tamtree:local`, which takes several minutes on the first `up`.
+To run a published release from a clone instead, add
+`TAMTREE_IMAGE=ghcr.io/tamtree-ai/tamtree:<version>` to `.env`. The release
+bundle already points at the published image for its version.
 
 ## Base (flagship quickstart, < 5 min)
 

@@ -10,6 +10,14 @@ section as the GitHub Release notes (see `RELEASING.md`).
 
 ## [Unreleased]
 
+### Changed
+
+- **Simpler release bundle and first start.** `tamtree-docker.tar.gz` no
+  longer carries `third-party-plugins.txt` or `.gitkeep`, which only matter
+  when building from source. The Quick start now creates `.env` with one
+  command that leaves an existing `.env` alone, so re-running it can't replace
+  your keys; you no longer copy `.env.example` first.
+
 ## [0.1.0] - 2026-12-10
 
 First public release of the Tamtree community edition: an agent-first workflow

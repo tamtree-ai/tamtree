@@ -51,13 +51,14 @@ cd tamtree/deploy/docker
 **2. Create your settings file with its two secrets.**
 
 ```sh
-cp .env.example .env
-printf 'TAMTREE_ROOT_KEY=%s\nTAMTREE_JWT_SECRET=%s\n' \
-  "$(openssl rand -base64 32)" "$(openssl rand -base64 32)" >> .env
+test -f .env || printf 'TAMTREE_ROOT_KEY=%s\nTAMTREE_JWT_SECRET=%s\n' \
+  "$(openssl rand -base64 32)" "$(openssl rand -base64 32)" > .env
 ```
 
-Keep `.env` safe. `TAMTREE_ROOT_KEY` encrypts every credential you store, and
-they can't be recovered without it.
+It writes `.env` only if there isn't one yet, so running it again never
+replaces your keys. Keep `.env` safe: `TAMTREE_ROOT_KEY` encrypts every
+credential you store, and they can't be recovered without it. Every other
+setting is optional; `.env.example` lists them all.
 
 **3. Start Tamtree.**
 

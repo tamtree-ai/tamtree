@@ -9,8 +9,9 @@ the published image `<image>:<version>` and have no `build:` block: there is no
 source tree to build from. `TAMTREE_IMAGE` still overrides the image.
 
 Only tracked files go in (`git ls-files`), so a maintainer's local `.env` or
-generated secrets never ship. The dev overlay and the app Dockerfile stay out:
-both need the source tree.
+generated secrets never ship. The dev overlay, the app Dockerfile and the
+plugin list the Dockerfile installs (third-party-plugins.txt) stay out: they
+only matter when building from the source tree.
 """
 
 from __future__ import annotations
@@ -25,7 +26,12 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 BUNDLE_NAME = "tamtree-docker.tar.gz"
 INCLUDE = ("deploy/docker/", "deploy/monitoring/")
-EXCLUDE = {"deploy/docker/Dockerfile", "deploy/docker/docker-compose.dev.yml"}
+EXCLUDE = {
+    "deploy/docker/.gitkeep",
+    "deploy/docker/Dockerfile",
+    "deploy/docker/docker-compose.dev.yml",
+    "deploy/docker/third-party-plugins.txt",
+}
 
 # The app's build anchor, as it appears in the base file and the scale overlay.
 BUILD_BLOCK = """x-app-build: &app-build

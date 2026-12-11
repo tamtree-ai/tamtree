@@ -21,6 +21,7 @@ from tamtree_engine import (
     validate_transition,
 )
 from tamtree_engine.lifecycle import RunLifecycleStatus
+from tamtree_engine.models import ResumeFromApprovalInput
 from tamtree_kernel import FlowDefinition, PluginRegistry
 from tamtree_kernel.errors import RunError
 from tamtree_kernel.events import RunEvent, TokenEvent
@@ -46,7 +47,6 @@ class TestStateMachine:
             ("queued", "failed"),
             ("queued", "awaiting_human"),
             ("awaiting_human", "succeeded"),
-            ("awaiting_human", "failed"),
             ("succeeded", "running"),
             ("failed", "running"),
             ("cancelled", "running"),
@@ -62,6 +62,11 @@ class TestStateMachine:
     def test_same_status_is_idempotent_noop(self) -> None:
         assert validate_transition("running", "running") is False
         assert validate_transition("succeeded", "succeeded") is False
+
+    def test_a_parked_run_can_fail_without_resuming_first(self) -> None:
+        """Resuming can break before the run is back to `running`; the failure
+        must still be recordable, or the row stays parked forever."""
+        assert validate_transition("awaiting_human", "failed")
 
     def test_cancellable_from_every_non_terminal_status(self) -> None:
         for status in ("queued", "running", "awaiting_human"):
@@ -332,6 +337,34 @@ async def test_activities_write_lifecycle_and_emit_events() -> None:
     ]
     assert [event.seq for event in events.events] == [1, 2, 3]  # monotonic per run
     assert events.closed == ["run-1"]  # post-terminal TTL started
+
+
+async def test_a_resume_that_breaks_before_running_still_fails_the_run() -> None:
+    """A draft run parked on an approval gate whose definition snapshot is gone
+    (the object store was wiped while it waited): `resume_from_approval` fails
+    before it puts the run back to `running`, and `finalize_run` must still be
+    able to record `failed` rather than leave the row `awaiting_human` with no
+    workflow behind it."""
+    activities, runs, events = _wired_activities()
+    env = ActivityEnvironment()
+    draft = RUN.model_copy(update={"flow_version": 0})
+    runs.status = "awaiting_human"
+
+    with pytest.raises(ApplicationError, match="no definition snapshot"):
+        await env.run(
+            activities.resume_from_approval,
+            ResumeFromApprovalInput(run=draft, node_id="gate", decision="reject", timed_out=True),
+        )
+    assert runs.transitions == []  # still parked: it never got back to `running`
+
+    await env.run(
+        activities.finalize_run,
+        FinalizeRunInput(
+            run=draft, status="failed", error=RunError.sanitized("platform.unexpected")
+        ),
+    )
+    assert runs.transitions == ["failed"]
+    assert events.events[-1].event == "run_failed"
 
 
 async def test_failing_node_records_failed_step_and_run() -> None:

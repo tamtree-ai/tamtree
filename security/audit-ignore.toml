@@ -14,34 +14,6 @@
 # was checked by reading the code at fix/sec-sweep-2026-11.
 
 [[python]]
-package = "pillow"
-version = "12.3.0"
-ids = ["*"]
-reason = """Only dependent is fastembed 0.8.0 (tamtree-embeddings-fastembed), which caps \
-pillow<13 and is used for TEXT embeddings only; no Tamtree code imports PIL, so no \
-uploaded image reaches Pillow. Bump when a fastembed release allows pillow>=13."""
-expires = 2027-02-16
-
-[[python]]
-package = "filelock"
-version = "3.29.5"
-ids = ["*"]
-reason = """Only dependent is huggingface-hub (fastembed/tokenizers model cache). Every \
-advisory needs a local attacker able to create files in the lock directory or is \
-Windows-only; containers run one user. The fix is a major bump (4.x) of an optional \
-plugin's transitive dependency, deferred rather than taken blind."""
-expires = 2027-02-16
-
-[[python]]
-package = "litellm"
-version = "1.91.0"
-ids = ["PYSEC-2026-4066", "CVE-2026-114612", "GHSA-g5ff-637f-6q2m"]
-reason = """All three are in the LiteLLM PROXY server (request-body credential redirect, \
-internal_user->proxy_admin, /utils/transform_request file read). Tamtree imports the \
-library only and never runs the proxy. The fix is 1.100.4, nine minors ahead."""
-expires = 2027-02-16
-
-[[python]]
 package = "opentelemetry-api"
 version = "1.43.0"
 ids = ["CVE-2026-114603", "CVE-2026-126360"]
@@ -49,3 +21,18 @@ reason = """ReDoS in parsing INBOUND tracestate/traceparent headers. Tamtree nev
 extracts inbound trace context (no propagator extract() anywhere), so no request header \
 reaches the parser. Bumping needs the whole opentelemetry-* family to move together."""
 expires = 2027-02-16
+
+[[python]]
+package = "orjson"
+version = "3.11.9"
+ids = ["PYSEC-2026-4403", "PYSEC-2026-4405", "PYSEC-2026-4406"]
+reason = """No fixed release exists: every advisory covers up to 3.13.0, the latest. \
+Tamtree never imports orjson; it comes in through langgraph-checkpoint-postgres (which \
+does not call it), langgraph-sdk and langsmith. The only callers are langgraph_sdk (the \
+remote LangGraph Platform client), langgraph.store.postgres, and langsmith's tracing \
+upload client. Tamtree uses neither of the first two, and langsmith reaches orjson only \
+with LangSmith tracing on (LANGSMITH_TRACING / LANGCHAIN_TRACING_V2=true), which Tamtree \
+never sets and Compose does not pass through. An operator who turns that tracing on \
+sends model inputs and outputs through orjson.dumps (PYSEC-2026-4406). Bump as soon as \
+a fixed orjson ships."""
+expires = 2027-03-11

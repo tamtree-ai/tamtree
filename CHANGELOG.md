@@ -18,6 +18,15 @@ section as the GitHub Release notes (see `RELEASING.md`).
   command that leaves an existing `.env` alone, so re-running it can't replace
   your keys; you no longer copy `.env.example` first.
 
+### Fixed
+
+- **A run paused for approval no longer gets stuck if it can't resume.** If
+  resuming broke before the run started again (for example, a test run whose
+  saved copy of the workflow had been deleted), the run stayed "Awaiting
+  approval" for good, with nothing left running behind it. It now ends as
+  failed, with the error shown on the run. Runs that were already stuck this
+  way are not changed by the upgrade.
+
 ## [0.1.0] - 2026-12-10
 
 First public release of the Tamtree community edition: an agent-first workflow

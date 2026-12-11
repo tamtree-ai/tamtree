@@ -313,8 +313,8 @@ ci-smoke: ## the Docker smokes: build tamtree:ci, base + prod Compose, restore, 
 	  trivy image --exit-code 1 --severity HIGH,CRITICAL --ignore-unfixed --pkg-types os,library tamtree:ci; \
 	else echo "== trivy not installed (brew install trivy); image scan skipped"; fi
 
-# Run a release tag as its own isolated local stack ("Quick setup from a release
-# tag" in deploy/docker/README.md and deploy/helm/README.md).
+# Run a release tag as its own isolated local stack (deploy/quick-setup/README.md,
+# and "Quick setup from a release tag" in deploy/helm/README.md).
 # Each tag gets its own Compose project or namespace (tt-<slug>) and port block
 # from 18000, so several tags run at once beside `make dev`. ARGS passes flags
 # through, e.g. ARGS="--profile local-ai --rebuild".

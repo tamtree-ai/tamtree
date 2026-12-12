@@ -5085,6 +5085,11 @@
             "title": "Params",
             "type": "object"
           },
+          "pending_drops": {
+            "default": 0,
+            "title": "Pending Drops",
+            "type": "integer"
+          },
           "provider": {
             "title": "Provider",
             "type": "string"
@@ -5093,6 +5098,13 @@
             "format": "date-time",
             "title": "Updated At",
             "type": "string"
+          },
+          "used_by": {
+            "items": {
+              "$ref": "#/components/schemas/ConnectionUserOut"
+            },
+            "title": "Used By",
+            "type": "array"
           }
         },
         "required": [
@@ -5163,6 +5175,25 @@
           }
         },
         "title": "ConnectionUpdate",
+        "type": "object"
+      },
+      "ConnectionUserOut": {
+        "description": "A knowledge base that keeps something in a connection.",
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "ConnectionUserOut",
         "type": "object"
       },
       "ContractField": {
@@ -5597,6 +5628,29 @@
       "CredentialRequirement": {
         "additionalProperties": false,
         "properties": {
+          "display_options": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "additionalProperties": {
+                    "items": {},
+                    "type": "array"
+                  },
+                  "type": "object"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Options"
+          },
+          "label": {
+            "default": "",
+            "title": "Label",
+            "type": "string"
+          },
           "required": {
             "default": true,
             "title": "Required",
@@ -16670,6 +16724,97 @@
           "new_password"
         ],
         "title": "PasswordChangeBody",
+        "type": "object"
+      },
+      "PendingDropOut": {
+        "description": "2.4: a collection a drop failed to remove. Retried every few minutes\nwhile its connection exists; one whose connection is gone waits for\nsomeone to remove it by hand and say so.",
+        "properties": {
+          "attempts": {
+            "title": "Attempts",
+            "type": "integer"
+          },
+          "connection_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Connection Id"
+          },
+          "connection_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Connection Name"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "index_key": {
+            "title": "Index Key",
+            "type": "string"
+          },
+          "last_attempt_at": {
+            "format": "date-time",
+            "title": "Last Attempt At",
+            "type": "string"
+          },
+          "last_error": {
+            "title": "Last Error",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "vector_store": {
+            "title": "Vector Store",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "connection_id",
+          "connection_name",
+          "vector_store",
+          "index_key",
+          "reason",
+          "attempts",
+          "last_error",
+          "created_at",
+          "last_attempt_at"
+        ],
+        "title": "PendingDropOut",
+        "type": "object"
+      },
+      "PendingDropPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PendingDropOut"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "PendingDropPage",
         "type": "object"
       },
       "PersonaCreate": {

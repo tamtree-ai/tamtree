@@ -102,6 +102,10 @@ export interface LoadOptionsSpec {
 export interface CredentialRequirement {
   type: string;
   required?: boolean;
+  /** 2.17.0: what the form calls the slot; the type when empty. */
+  label?: string;
+  /** 2.17.0: when the slot applies, in `ParamField.display_options`' shape. */
+  display_options?: { show?: Record<string, unknown[]> } | null;
 }
 
 export interface NodeManifest {

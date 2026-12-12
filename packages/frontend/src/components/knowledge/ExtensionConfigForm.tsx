@@ -35,6 +35,35 @@ export interface ExtensionConfigValue {
   credentials: Record<string, string>;
 }
 
+/** 3.4: the credential slots that apply to the values chosen so far — a
+ *  store with one credential per auth mode shows only the chosen mode's. */
+export function visibleCredentials(
+  extension: Extension,
+  config: Record<string, unknown>,
+): CredentialRequirement[] {
+  return extension.manifest.credentials.filter((requirement) =>
+    isFieldVisible(
+      { display_options: requirement.display_options ?? null } as ParamField,
+      config,
+      extension.manifest.params,
+    ),
+  );
+}
+
+/** 3.4: the one credential a connection carries: the one chosen for a slot
+ *  that applies. A credential picked under another auth mode and left behind
+ *  is not sent. */
+export function activeCredentialId(
+  extension: Extension,
+  value: ExtensionConfigValue,
+): string | null {
+  for (const requirement of visibleCredentials(extension, value.config)) {
+    const chosen = value.credentials[requirement.type];
+    if (chosen) return chosen;
+  }
+  return null;
+}
+
 interface Props {
   extension: Extension;
   value: ExtensionConfigValue;
@@ -162,7 +191,7 @@ export function ExtensionConfigForm({ extension, value, onChange, readOnlyProbe 
       setProbe(
         await probeExtension(extension.family, extension.name, {
           config: value.config,
-          credential_id: Object.values(value.credentials)[0] ?? null,
+          credential_id: activeCredentialId(extension, value),
         }),
       );
     } catch (cause) {
@@ -218,24 +247,24 @@ export function ExtensionConfigForm({ extension, value, onChange, readOnlyProbe 
                 family: extension.family,
                 name: extension.name,
                 values: value.config,
-                credentialId: Object.values(value.credentials)[0] ?? null,
+                credentialId: activeCredentialId(extension, value),
               }}
             />
             {field.description && <p className="text-sm text-ink-3">{field.description}</p>}
           </div>
         ))}
 
-      {manifest.credentials.map((requirement) => (
+      {visibleCredentials(extension, value.config).map((requirement) => (
         <div key={requirement.type} className="flex flex-col gap-1.5">
           <Label>
-            {requirement.type}
+            {requirement.label || requirement.type}
             {(requirement.required ?? true) && <span className="ml-0.5 text-danger-ink">*</span>}
           </Label>
           <CredentialControl
             value={value.credentials[requirement.type] ?? ''}
             onChange={(next) => setCredential(requirement, String(next))}
             credentialType={requirement.type}
-            label={requirement.type}
+            label={requirement.label || requirement.type}
           />
         </div>
       ))}

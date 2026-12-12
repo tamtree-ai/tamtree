@@ -365,6 +365,13 @@ class CredentialRequirement(BaseModel):
 
     type: str  # e.g. "slack_api"
     required: bool = True
+    #: 2.17.0: what the form calls this slot ("Basic auth credential"); the
+    #: type's own display name when empty.
+    label: str = ""
+    #: 2.17.0: when the slot applies, in `ParamField.display_options`' shape
+    #: (`{"show": {"auth_mode": ["basic"]}}`). A store with one credential per
+    #: auth mode shows, and sends, only the one the chosen mode uses.
+    display_options: dict[str, dict[str, list[Any]]] | None = None
 
 
 class ParamConstraint(BaseModel):

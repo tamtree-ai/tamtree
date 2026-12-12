@@ -633,3 +633,162 @@ async def test_an_operator_named_private_host_is_saved(
         api, admin_engine, name="Local store", params={"endpoint": "http://localhost:6333"}
     )
     assert saved.status_code == 201, saved.text
+
+
+# -- knowledge indexing 3.4 / 3.6 ----------------------------------------------
+
+
+async def _workspace(admin: AsyncEngine) -> str:
+    async with admin.connect() as conn:
+        return str(
+            (
+                await conn.execute(
+                    text("SELECT id FROM workspaces ORDER BY created_at DESC LIMIT 1")
+                )
+            ).scalar_one()
+        )
+
+
+async def test_a_credential_that_does_not_exist_is_said_plainly(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """3.6: it used to read as "a connection with that name already exists"."""
+    response = await _connection(api, admin_engine, credential_id=str(uuid.uuid4()))
+    assert response.status_code == 422
+    assert "does not exist in this workspace" in response.json()["error"]["message"]
+
+
+async def test_a_credential_of_the_wrong_type_is_refused_by_type(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    credential = await _credential(api, admin_engine)
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE credentials SET type = 'slack_api' WHERE id = :id"), {"id": credential}
+        )
+    response = await _connection(api, admin_engine, credential_id=credential)
+    assert response.status_code == 422
+    assert "novel_api_key credential, not slack_api" in response.json()["error"]["message"]
+
+
+async def test_connections_say_who_uses_them(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """3.4: the knowledge bases on a connection, including one with only an
+    index generation there (the old copy of a store move)."""
+    connection = (await _connection(api, admin_engine)).json()
+    other = (await _connection(api, admin_engine, name="Other store")).json()
+    kb = (
+        await api.post(
+            "/api/knowledge-bases",
+            json={
+                **await api_memory_backing(api),
+                "name": "Handbook",
+                "embed_profile": "fake",
+                "vector_store": "novel-store",
+                "vector_store_connection_id": connection["id"],
+            },
+            headers=CSRF,
+        )
+    ).json()
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text(
+                "INSERT INTO kb_index_generations (workspace_id, kb_id, generation,"
+                " connection_id, state) SELECT workspace_id, id, 1, :other, 'building'"
+                " FROM knowledge_bases WHERE id = :kb"
+            ),
+            {"other": other["id"], "kb": kb["id"]},
+        )
+
+    rows = {
+        row["id"]: row for row in (await api.get("/api/vector-store-connections")).json()["items"]
+    }
+    assert [user["name"] for user in rows[connection["id"]]["used_by"]] == ["Handbook"]
+    assert [user["name"] for user in rows[other["id"]]["used_by"]] == ["Handbook"]
+    refused = await api.delete(f"/api/vector-store-connections/{other['id']}", headers=CSRF)
+    assert refused.status_code == 409
+    assert "Handbook" in refused.text
+
+
+async def test_pending_drops_are_listed_counted_and_can_be_forgotten(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    connection = (await _connection(api, admin_engine)).json()
+    workspace = await _workspace(admin_engine)
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text(
+                "INSERT INTO kb_store_tombstones (workspace_id, connection_id, vector_store,"
+                " index_key, reason, last_error) VALUES (:ws, :c, 'novel-store', 'kb-g1',"
+                " 'retired', 'ConnectionError')"
+            ),
+            {"ws": workspace, "c": connection["id"]},
+        )
+    rows = {
+        row["id"]: row for row in (await api.get("/api/vector-store-connections")).json()["items"]
+    }
+    assert rows[connection["id"]]["pending_drops"] == 1
+
+    (drop,) = (await api.get("/api/vector-store-connections/pending-drops")).json()["items"]
+    assert (drop["connection_name"], drop["index_key"], drop["reason"]) == (
+        "Team store",
+        "kb-g1",
+        "retired",
+    )
+    forgot = await api.delete(
+        f"/api/vector-store-connections/pending-drops/{drop['id']}", headers=CSRF
+    )
+    assert forgot.status_code == 204
+    assert (await api.get("/api/vector-store-connections/pending-drops")).json()["items"] == []
+
+
+async def test_a_store_that_refuses_its_settings_is_a_422_with_its_reason(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """3.6: `for_connection` raising used to surface as a 500."""
+    connection = (await _connection(api, admin_engine)).json()
+
+    def refuse(self: Any, *, params: dict[str, Any], credential: dict[str, str]) -> Any:
+        raise ValueError("shards must be a power of two")
+
+    monkeypatch.setattr(_NovelStore, "for_connection", refuse)
+    response = await api.post(
+        f"/api/vector-store-connections/{connection['id']}/health", headers=CSRF
+    )
+    assert response.status_code == 422
+    assert "shards must be a power of two" in response.json()["error"]["message"]
+
+
+async def test_a_bound_adapter_is_reused_until_the_connection_changes(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine, ws_app: FastAPI
+) -> None:
+    """3.6: binding decrypts the credential, so a search reuses a binding for
+    a minute, and an edit binds afresh."""
+    from tamtree_server.vector_store_resolution import resolve_kb_adapter
+
+    connection = (await _connection(api, admin_engine)).json()
+    workspace = await _workspace(admin_engine)
+    registry = ws_app.state.v1.registry
+
+    async def bind() -> Any:
+        async with admin_engine.begin() as conn:
+            return await resolve_kb_adapter(
+                conn,
+                registry,
+                workspace_id=workspace,
+                vector_store="novel-store",
+                connection_id=connection["id"],
+            )
+
+    first, second = await bind(), await bind()
+    assert first is second
+    edited = await api.patch(
+        f"/api/vector-store-connections/{connection['id']}",
+        json={"params": {"endpoint": "https://vectors.internal", "shards": 2}},
+        headers=CSRF,
+    )
+    assert edited.status_code == 200
+    third = await bind()
+    assert third is not first
+    assert third.params["shards"] == 2

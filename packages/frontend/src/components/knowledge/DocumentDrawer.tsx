@@ -19,7 +19,7 @@ import {
   type DocumentChunk,
 } from '../../lib/knowledge';
 import { cn } from '../../lib/utils';
-import { Button, noticeBox, noticeInk, SlidePanel, Timestamp } from '../ui';
+import { Button, noticeBox, noticeInk, Skeleton, SlidePanel, Timestamp } from '../ui';
 
 /** Pages fetched at most while looking for a passage a search result named. */
 const FIND_PAGES = 20;
@@ -116,7 +116,7 @@ export function DocumentDrawer({
       title={doc ? documentLabel(doc) : 'Document'}
       subtitle={doc ? documentStatusLabel(doc.status) : undefined}
     >
-      {detail.isLoading && <p className="text-sm text-ink-3">Loading…</p>}
+      {detail.isLoading && <Skeleton className="h-24 w-full" />}
       {doc && (
         <div className="flex flex-col gap-5" data-testid="document-drawer">
           <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1 text-sm">

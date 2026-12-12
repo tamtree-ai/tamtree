@@ -849,4 +849,7 @@ from typing import Final
 # width; core drops through `CollectionLifecycle` instead. An adapter without
 # the Protocol keeps loading; core refuses to rebuild its KBs.
 # `testing.CollectionLifecycleContract` is the conformance suite.
+# Also in 2.17.0 (knowledge indexing 3.4): `CredentialRequirement.label` and
+# `.display_options` (ParamField's shape), so a form shows only the credential
+# slot the chosen auth mode uses. Both default to the old behaviour.
 CONTRACTS_VERSION: Final = "2.17.0"

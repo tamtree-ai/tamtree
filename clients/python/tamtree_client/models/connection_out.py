@@ -11,6 +11,7 @@ from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
     from ..models.connection_out_params import ConnectionOutParams
+    from ..models.connection_user_out import ConnectionUserOut
 
 
 T = TypeVar("T", bound="ConnectionOut")
@@ -28,6 +29,8 @@ class ConnectionOut:
         provider (str):
         updated_at (datetime.datetime):
         health (Union[Unset, ConnectionOutHealth]):  Default: ConnectionOutHealth.HEALTHY.
+        pending_drops (Union[Unset, int]):  Default: 0.
+        used_by (Union[Unset, list['ConnectionUserOut']]):
     """
 
     created_at: datetime.datetime
@@ -38,6 +41,8 @@ class ConnectionOut:
     provider: str
     updated_at: datetime.datetime
     health: Union[Unset, ConnectionOutHealth] = ConnectionOutHealth.HEALTHY
+    pending_drops: Union[Unset, int] = 0
+    used_by: Union[Unset, list["ConnectionUserOut"]] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -60,6 +65,15 @@ class ConnectionOut:
         if not isinstance(self.health, Unset):
             health = self.health.value
 
+        pending_drops = self.pending_drops
+
+        used_by: Union[Unset, list[dict[str, Any]]] = UNSET
+        if not isinstance(self.used_by, Unset):
+            used_by = []
+            for used_by_item_data in self.used_by:
+                used_by_item = used_by_item_data.to_dict()
+                used_by.append(used_by_item)
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -75,12 +89,17 @@ class ConnectionOut:
         )
         if health is not UNSET:
             field_dict["health"] = health
+        if pending_drops is not UNSET:
+            field_dict["pending_drops"] = pending_drops
+        if used_by is not UNSET:
+            field_dict["used_by"] = used_by
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.connection_out_params import ConnectionOutParams
+        from ..models.connection_user_out import ConnectionUserOut
 
         d = dict(src_dict)
         created_at = isoparse(d.pop("created_at"))
@@ -109,6 +128,15 @@ class ConnectionOut:
         else:
             health = ConnectionOutHealth(_health)
 
+        pending_drops = d.pop("pending_drops", UNSET)
+
+        used_by = []
+        _used_by = d.pop("used_by", UNSET)
+        for used_by_item_data in _used_by or []:
+            used_by_item = ConnectionUserOut.from_dict(used_by_item_data)
+
+            used_by.append(used_by_item)
+
         connection_out = cls(
             created_at=created_at,
             credential_id=credential_id,
@@ -118,6 +146,8 @@ class ConnectionOut:
             provider=provider,
             updated_at=updated_at,
             health=health,
+            pending_drops=pending_drops,
+            used_by=used_by,
         )
 
         connection_out.additional_properties = d

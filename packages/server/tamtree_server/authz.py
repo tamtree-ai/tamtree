@@ -560,6 +560,10 @@ ROUTE_TABLE: dict[tuple[str, str], Rule] = {
     ("DELETE", "/api/vector-store-connections/{connection_id}"): Rule("write:knowledge"),
     # B5: a probe reads nothing private and changes nothing, so viewers may ask.
     ("POST", "/api/vector-store-connections/{connection_id}/health"): Rule("read:workspace"),
+    # Knowledge indexing 3.4/2.4: drops the store refused, and forgetting one
+    # (someone removed the collection by hand), an editor's action.
+    ("GET", "/api/vector-store-connections/pending-drops"): Rule("read:workspace"),
+    ("DELETE", "/api/vector-store-connections/pending-drops/{drop_id}"): Rule("write:knowledge"),
     # P6.4 "Sync now": editor, like reindex. It starts ingests and can spend
     # on embeddings, so it is a write however cheap an unchanged run turns out.
     # P1.2 playground: POST because a query with filters does not belong in a

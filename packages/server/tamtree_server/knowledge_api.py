@@ -97,6 +97,7 @@ from tamtree_server.store_health import (
 )
 from tamtree_server.v1 import ApiError, DepsDep, V1Deps
 from tamtree_server.vector_store_connections import resolve_kb_adapter
+from tamtree_server.vector_store_resolution import ConnectionMisconfiguredError
 from tamtree_server.vectorstores import UnknownVectorStoreError, resolve_adapter
 
 __all__ = ["knowledge_router"]
@@ -122,7 +123,7 @@ def _validate_store(deps: V1Deps, name: str) -> None:
     listing the registered stores."""
     try:
         resolve_adapter(deps.registry, name)
-    except UnknownVectorStoreError as error:
+    except (UnknownVectorStoreError, ConnectionMisconfiguredError) as error:
         raise ApiError(422, "validation_error", str(error)) from error
 
 
@@ -1327,7 +1328,11 @@ async def search_kb(
         raise ApiError(409, "draft", str(error)) from error
     except KnowledgeBaseRestrictedError as error:
         raise ApiError(403, "restricted", str(error)) from error
-    except (UnknownVectorStoreError, UnknownKnowledgeProviderError) as error:
+    except (
+        UnknownVectorStoreError,
+        UnknownKnowledgeProviderError,
+        ConnectionMisconfiguredError,
+    ) as error:
         raise ApiError(422, "validation_error", str(error)) from error
     except StoreUnavailableError as error:
         # ADR D1, decision 7: never an empty result — say the store is down.
@@ -2992,7 +2997,7 @@ async def _rebuild_adapter(
         )
     except EgressPolicyError as error:
         raise ApiError(422, "egress_blocked", str(error)) from error
-    except UnknownVectorStoreError as error:
+    except (UnknownVectorStoreError, ConnectionMisconfiguredError) as error:
         raise ApiError(422, "validation_error", str(error)) from error
 
 

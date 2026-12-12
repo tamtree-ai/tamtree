@@ -130,6 +130,7 @@ const LISTING_PAGES = [
   'src/pages/TemplatesPage.tsx',
   'src/pages/ToolsPage.tsx',
   'src/pages/TrustPage.tsx',
+  'src/pages/VectorStoresPage.tsx',
   'src/pages/WidgetsPage.tsx',
 ];
 

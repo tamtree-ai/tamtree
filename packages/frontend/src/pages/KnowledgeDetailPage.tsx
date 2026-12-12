@@ -21,14 +21,18 @@ import {
   WORKSPACE_DEFAULT,
 } from '../components/knowledge/EmbeddingProfileSelect';
 import { RerankProfileSelect } from '../components/knowledge/RerankProfileSelect';
-import { Button, Checkbox, ConfirmDialog, DETAIL_COLUMN, DETAIL_GRID, DETAIL_PAGE_FRAME_STICKY, DETAIL_PAGE_WRAPPER, DETAIL_RAIL_SCROLLING, Disclosure, EmptyState, FilterChipGroup, IdentityTile, Input, Label, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, Meter, MetaBar, noticeBox, noticeInk, PageHeader, Pagination, RailWidget, Section, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Skeleton, Slider, StickyActionBar, Table, Tabs, TabsContent, TabsList, TabsTrigger, TagInput, Td, Th, Timestamp, Tooltip, Tr, useToast } from '../components/ui';
+import { Button, Checkbox, ConfirmDialog, DETAIL_COLUMN, DETAIL_GRID, DETAIL_PAGE_FRAME_STICKY, DETAIL_PAGE_WRAPPER, DETAIL_RAIL_SCROLLING, Disclosure, EmptyState, FilterChipGroup, IdentityTile, Input, Label, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, Meter, MetaBar, noticeBox, noticeInk, PageHeader, Pagination, RailWidget, Section, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Skeleton, Slider, StatusDot, StickyActionBar, Table, Tabs, TabsContent, TabsList, TabsTrigger, TagInput, Td, Th, Timestamp, Tooltip, Tr, useToast } from '../components/ui';
 import { usePageHeader, useLeaveGuard } from '../layouts/AppShell';
 import { KnowledgeIndexedWith } from './KnowledgeRail';
 import { ExtensionConfigForm, type ExtensionConfigValue } from '../components/knowledge/ExtensionConfigForm';
 import { TemplateOriginChip } from '../components/TemplateOriginChip';
 import { ApiError } from '../lib/api';
 import { listExtensions } from '../lib/extensions';
-import { listVectorStoreConnections, storeLabel } from '../lib/vectorStores';
+import {
+  listVectorStoreConnections,
+  type StoreHealthCheck,
+  storeLabel,
+} from '../lib/vectorStores';
 import { PipelineSettings } from '../components/knowledge/PipelineSettings';
 import { StoragePicker, type StorageChoice } from '../components/knowledge/StoragePicker';
 import {
@@ -67,6 +71,7 @@ import {
   listMetadataKeys,
   previewDocument,
   cancelRebuild,
+  checkKnowledgeBaseHealth,
   getKnowledgeBase,
   startRebuild,
   swapRebuild,
@@ -486,6 +491,15 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
     refetchInterval: (query) => (query.state.data?.index?.rebuild ? REBUILD_POLL_MS : false),
   });
   const index = detail.data?.index ?? null;
+  // 3.4: whether the store answers, for the header. Cached server-side for
+  // half a minute, so a visit costs one probe at most.
+  const health = useQuery({
+    queryKey: ['kb-health', kb.id],
+    queryFn: () => checkKnowledgeBaseHealth(kb.id),
+    enabled: kb.backing !== null,
+    retry: false,
+    staleTime: 30_000,
+  });
 
   const invalidate = () => {
     void queryClient.invalidateQueries({ queryKey: ['kb-documents', kb.id] });
@@ -790,6 +804,11 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
             <div className="flex flex-wrap items-center gap-2">
               <MetaBar
                 items={[
+                  ...(health.data
+                    ? [
+                        <StoreHealthChip key="health" health={health.data} />,
+                      ]
+                    : []),
                   `${docs.length} ${docs.length === 1 ? 'document' : 'documents'} · ${kb.chunk_count} indexed`,
                   <span key="storage">
                     Storage: <StorageName kb={kb} />
@@ -2919,5 +2938,21 @@ function RetrievalSettings({
         <FilterableFields kbId={kb.id} />
       </div>
     </div>
+  );
+}
+
+/** 3.4: the header's word on the store. Not answering links to where the
+ *  connection can be checked and fixed. */
+function StoreHealthChip({ health }: { health: StoreHealthCheck }) {
+  const down = health.ok === false || health.breaker === 'open';
+  const shaky = !down && health.breaker === 'degraded';
+  if (!down && !shaky) return <StatusDot tone="good" label="Store answering" />;
+  return (
+    <Link to="/settings/vector-stores" className="hover:underline" title={health.detail || undefined}>
+      <StatusDot
+        tone={down ? 'danger' : 'warn'}
+        label={down ? 'Store not answering' : 'Store had recent errors'}
+      />
+    </Link>
   );
 }

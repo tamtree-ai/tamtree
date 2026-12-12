@@ -8,15 +8,50 @@ its adapter. `vector_store_connections` re-exports both names (D7).
 """
 
 import json
-from typing import Any
+import time
+from collections import OrderedDict
+from typing import Any, ClassVar
 
 from sqlalchemy import text
+from tamtree_plugin_sdk.knowledge_provider import KnowledgeProviderError
 from tamtree_plugin_sdk.vectorstore import ConnectionConfigurable, VectorStoreAdapter
 
 from tamtree_server.store_egress import guard_store_params
 from tamtree_server.vectorstores import UnknownVectorStoreError, resolve_adapter
 
-__all__ = ["CONNECTION_SELECT", "adapter_for_connection", "connection_params", "resolve_kb_adapter"]
+__all__ = [
+    "CONNECTION_SELECT",
+    "ConnectionMisconfiguredError",
+    "adapter_for_connection",
+    "connection_params",
+    "forget_bound_adapters",
+    "resolve_kb_adapter",
+]
+
+
+class ConnectionMisconfiguredError(KnowledgeProviderError):
+    """3.6: the store refused the connection's own settings when binding it
+    (`for_connection` raised): a credential the chosen auth mode needs is
+    missing, a value is out of range. A fact about the saved connection, so
+    the API answers 422 with the store's sentence, not a 500 or a 502."""
+
+    retryable: ClassVar[bool] = False
+
+
+#: 3.6: bound adapters, by workspace, connection and the row's `updated_at`,
+#: for `_BOUND_TTL_S`. Binding decrypts the connection's credential, which a
+#: search used to do every time. A PATCH moves `updated_at`, so an edited
+#: connection is bound afresh at once; a rotated *credential* is picked up
+#: within the TTL. Bounded, oldest out.
+_BOUND: OrderedDict[tuple[str, str, str], tuple[float, VectorStoreAdapter]] = OrderedDict()
+_BOUND_TTL_S = 60.0
+_BOUND_MAX = 256
+
+
+def forget_bound_adapters() -> None:
+    """Drop every cached binding (tests; a deliberate credential rotation)."""
+    _BOUND.clear()
+
 
 CONNECTION_SELECT = (
     "SELECT id, name, provider, credential_id, params, created_at, updated_at"
@@ -55,7 +90,12 @@ async def adapter_for_connection(
     # plugin this is not operational: it is the policy saying no, and it raises
     # `EgressPolicyError`, which a run reports as `workflow.egress_blocked`.
     await guard_store_params(params)
-    return adapter.for_connection(params=params, credential=credential)
+    try:
+        return adapter.for_connection(params=params, credential=credential)
+    except (ValueError, KnowledgeProviderError) as error:
+        raise ConnectionMisconfiguredError(
+            f"This connection's settings don't work for {provider}: {error}"
+        ) from error
 
 
 async def resolve_kb_adapter(
@@ -92,12 +132,24 @@ async def resolve_kb_adapter(
         # The FK makes this unreachable through the API; it is reachable through
         # a hand-edited row, and a clear error beats an AttributeError.
         raise UnknownVectorStoreError(vector_store, sorted(registry.vector_stores()))
+    key = (workspace_id, str(connection_id), str(row.updated_at))
+    cached = _BOUND.get(key)
+    if cached is not None and time.monotonic() - cached[0] < _BOUND_TTL_S:
+        # The egress policy is asked every time all the same (3.1): where a
+        # host resolves can change between two searches.
+        await guard_store_params(connection_params(row))
+        _BOUND.move_to_end(key)
+        return cached[1]
     credential: dict[str, str] = {}
     if row.credential_id is not None and getattr(registry, "host", None) is not None:
         credential = await registry.host.credential(workspace_id, str(row.credential_id))
-    return await adapter_for_connection(
+    bound = await adapter_for_connection(
         registry,
         provider=str(row.provider),
         params=connection_params(row),
         credential=credential,
     )
+    _BOUND[key] = (time.monotonic(), bound)
+    while len(_BOUND) > _BOUND_MAX:
+        _BOUND.popitem(last=False)
+    return bound

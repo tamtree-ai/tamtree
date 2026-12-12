@@ -127,6 +127,28 @@ section as the GitHub Release notes (see `RELEASING.md`).
   the "whole knowledge base as context" mode, test-question drafting and the
   coming passage browser need. Plugin authors: `ClientCache` (contracts
   2.16.0) is the shared, bounded client cache.
+- **Settings › Vector stores.** One page for every vector-store connection
+  in the workspace: its store, whether it is answering (with Check now), which
+  knowledge bases keep something in it, and edit and delete. A connection that
+  still holds a knowledge base, or the old copy from a store move, cannot be
+  deleted, and the page says which knowledge base. It also lists collections
+  Tamtree could not remove from a store, still being retried. Ones whose
+  connection was deleted can be forgotten once you have removed them yourself.
+  The knowledge base page shows whether its store is answering and links here.
+  The storage picker hides stores an operator turned off, shows which store
+  is chosen, and links here. OpenSearch shows only the credential for the
+  chosen authentication mode. Plugin authors: `CredentialRequirement` gains
+  `label` and `display_options` (contracts 2.17.0). New:
+  `GET /api/vector-store-connections/pending-drops` and
+  `DELETE /api/vector-store-connections/pending-drops/{drop_id}`; connections
+  carry `used_by` and `pending_drops`.
+- **Clearer errors when saving a vector-store connection.** A credential that
+  doesn't exist, or one of a type the store doesn't take, is now said plainly;
+  it used to read as "a connection with that name already exists". A store
+  that rejects a connection's settings is a 422 with the store's reason
+  instead of a server error. Searches no longer decrypt the connection's
+  credential every time: a connection is reused for a minute, and editing it
+  applies at once.
 - **Qdrant searches by keyword and hybrid natively.** A Qdrant collection
   built now carries BM25 term weights beside its vectors. Keyword search is
   ranked by Qdrant, and hybrid search fuses meaning and keywords in one call

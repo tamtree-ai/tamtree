@@ -99,6 +99,8 @@ KNOWN_GOOD: frozenset[tuple[str, str]] = frozenset(
         # P8.1: every write runs inside `_tx`-style transaction that sets
         # `app.workspace_id` first, and the table has FORCE RLS, so an id-only
         # predicate cannot reach another tenant's row.
+        # knowledge indexing 3.4: forgetting a pending drop, under set_tenant.
+        ("vector_store_connections.py", "kb_store_tombstones"),
         ("vector_store_connections.py", "vector_store_connections"),
         ("v1.py", "conversations"),
         ("v1.py", "flows"),

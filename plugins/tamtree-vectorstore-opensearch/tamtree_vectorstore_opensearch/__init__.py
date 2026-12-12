@@ -110,6 +110,13 @@ CREDENTIAL_TYPE_BY_MODE: Final[dict[str, str]] = {
     AUTH_SIGV4: "aws_sigv4",
 }
 
+#: 3.4: what the connection form calls each mode's credential slot.
+_CREDENTIAL_LABEL: Final[dict[str, str]] = {
+    AUTH_BASIC: "Basic auth credential",
+    AUTH_API_KEY: "API key credential",
+    AUTH_SIGV4: "AWS SigV4 credential",
+}
+
 #: The `aws_sigv4` payload keys this adapter reads, mirroring
 #: `tamtree_server.credential_types.AWS_SIGV4_RUNTIME_KEYS` — the same four the
 #: Bedrock path resolves through `aws_credential_params()`. Copied rather than
@@ -325,8 +332,15 @@ class OpenSearchAdapter(VectorStoreAdapterBase):
         # refuses at `for_connection` if the one the chosen mode needs is absent,
         # and the probe surfaces that before anything is saved.
         credentials=[
-            CredentialRequirement(type=credential_type, required=False)
-            for credential_type in CREDENTIAL_TYPE_BY_MODE.values()
+            # 3.4: each slot shows only under its own mode, so the form offers
+            # (and sends) the one credential the chosen mode reads.
+            CredentialRequirement(
+                type=credential_type,
+                required=False,
+                label=_CREDENTIAL_LABEL[mode],
+                display_options={"show": {"auth_mode": [mode]}},
+            )
+            for mode, credential_type in CREDENTIAL_TYPE_BY_MODE.items()
         ],
         supports_probe=True,
     )

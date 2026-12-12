@@ -134,6 +134,7 @@ from .connection_out_params import ConnectionOutParams
 from .connection_page import ConnectionPage
 from .connection_update import ConnectionUpdate
 from .connection_update_params_type_0 import ConnectionUpdateParamsType0
+from .connection_user_out import ConnectionUserOut
 from .contract_field import ContractField
 from .conversation_create import ConversationCreate
 from .conversation_message_accepted import ConversationMessageAccepted
@@ -148,6 +149,10 @@ from .credential_meta_page import CredentialMetaPage
 from .credential_out import CredentialOut
 from .credential_page import CredentialPage
 from .credential_requirement import CredentialRequirement
+from .credential_requirement_display_options_type_0 import CredentialRequirementDisplayOptionsType0
+from .credential_requirement_display_options_type_0_additional_property import (
+    CredentialRequirementDisplayOptionsType0AdditionalProperty,
+)
 from .credential_setup_in import CredentialSetupIn
 from .credential_setup_out import CredentialSetupOut
 from .credential_setup_step import CredentialSetupStep
@@ -529,6 +534,8 @@ from .param_field_display_options_type_0_additional_property import ParamFieldDi
 from .param_field_type import ParamFieldType
 from .param_option import ParamOption
 from .password_change_body import PasswordChangeBody
+from .pending_drop_out import PendingDropOut
+from .pending_drop_page import PendingDropPage
 from .persona_create import PersonaCreate
 from .persona_out import PersonaOut
 from .persona_page import PersonaPage
@@ -1044,6 +1051,7 @@ __all__ = (
     "ConnectionPage",
     "ConnectionUpdate",
     "ConnectionUpdateParamsType0",
+    "ConnectionUserOut",
     "ContractField",
     "ConversationCreate",
     "ConversationMessageAccepted",
@@ -1058,6 +1066,8 @@ __all__ = (
     "CredentialOut",
     "CredentialPage",
     "CredentialRequirement",
+    "CredentialRequirementDisplayOptionsType0",
+    "CredentialRequirementDisplayOptionsType0AdditionalProperty",
     "CredentialSetupIn",
     "CredentialSetupOut",
     "CredentialSetupStep",
@@ -1439,6 +1449,8 @@ __all__ = (
     "ParamFieldType",
     "ParamOption",
     "PasswordChangeBody",
+    "PendingDropOut",
+    "PendingDropPage",
     "PersonaCreate",
     "PersonaOut",
     "PersonaPage",

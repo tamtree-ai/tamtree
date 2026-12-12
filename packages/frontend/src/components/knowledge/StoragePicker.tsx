@@ -10,16 +10,14 @@
  * good on, and the thing its tests assert with a store that does not exist.
  */
 
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Link } from 'react-router';
 
-import { ExtensionConfigForm, type ExtensionConfigValue } from './ExtensionConfigForm';
-import { Button, Input, Label } from '../ui';
-import { listExtensions, probeExtension } from '../../lib/extensions';
+import { ConnectionForm } from './ConnectionForm';
+import { listExtensions } from '../../lib/extensions';
 import type { Extension } from '../../lib/extensions';
 import {
-  createVectorStoreConnection,
   listVectorStoreConnections,
   STORE_HEALTH_LABEL,
   storeBadges,
@@ -50,10 +48,6 @@ function grouped(extensions: Extension[]): [string, Extension[]][] {
   return [...groups.entries()].filter(([, items]) => items.length > 0);
 }
 
-
-/** 3.3: a save the connection test refused, kept apart from a failed save. */
-class UntestedConnection extends Error {}
-
 export function StoragePicker({
   value,
   onChange,
@@ -63,7 +57,6 @@ export function StoragePicker({
   onChange: (next: StorageChoice) => void;
   idPrefix?: string;
 }) {
-  const queryClient = useQueryClient();
   const stores = useQuery({
     queryKey: ['extensions', 'vector_stores'],
     queryFn: () => listExtensions('vector_stores'),
@@ -77,41 +70,10 @@ export function StoragePicker({
   // `value` because opening a form is not yet a choice — abandoning it must
   // leave the knowledge base pointed where it already was.
   const [configuring, setConfiguring] = useState<Extension | null>(null);
-  const [draftName, setDraftName] = useState('');
-  const [draft, setDraft] = useState<ExtensionConfigValue>({ config: {}, credentials: {} });
 
-  const items = stores.data?.items ?? [];
+  // 3.4: a store an operator turned off is not offered.
+  const items = (stores.data?.items ?? []).filter((extension) => extension.enabled !== false);
   const rows = connections.data?.items ?? [];
-
-  // 3.3: Save tests first, for a store that can be tested, and refuses a
-  // connection that fails — a saved connection is one a knowledge base will be
-  // pointed at. "Save without testing" is the deliberate way past it, for a
-  // store that is down for now.
-  const save = useMutation({
-    mutationFn: async ({ untested = false }: { untested?: boolean } = {}) => {
-      const credential_id = Object.values(draft.credentials)[0] ?? null;
-      if (configuring?.manifest.supports_probe && !untested) {
-        const probe = await probeExtension(configuring.family, configuring.name, {
-          config: draft.config,
-          credential_id,
-        });
-        if (!probe.ok) throw new UntestedConnection(probe.detail || 'The connection test failed.');
-      }
-      return createVectorStoreConnection({
-        name: draftName.trim(),
-        provider: configuring?.name ?? '',
-        credential_id,
-        params: draft.config,
-      });
-    },
-    onSuccess: (created) => {
-      void queryClient.invalidateQueries({ queryKey: ['vector-store-connections'] });
-      onChange({ vector_store: created.provider, vector_store_connection_id: created.id });
-      setConfiguring(null);
-      setDraftName('');
-      setDraft({ config: {}, credentials: {} });
-    },
-  });
 
   if (stores.isSuccess && items.length === 0) {
     // F4: knowledge lives only in a store the customer brings (ADR D1), and
@@ -133,6 +95,12 @@ export function StoragePicker({
 
   return (
     <div className="flex flex-col gap-3">
+      <Link
+        to="/settings/vector-stores"
+        className="self-end text-sm text-brand-ink hover:underline"
+      >
+        Manage connections
+      </Link>
       {grouped(items).map(([group, groupItems]) => (
         <div key={group} className="flex flex-col gap-1.5">
           <p className="text-xs font-semibold tracking-[.08em] text-ink-3 uppercase">
@@ -142,7 +110,9 @@ export function StoragePicker({
             const existing = rows.filter((row) => row.provider === extension.name);
             // A store on its own is not a choice: knowledge lives in a
             // connection (ADR D1), so the row opens the form to add one.
-            const selected = false;
+            // 3.4: the store this base's chosen connection belongs to reads as
+            // chosen, so the picker says where the knowledge lives at a glance.
+            const selected = value.vector_store === extension.name && value.vector_store_connection_id !== null;
             return (
               <div key={extension.name} className="flex flex-col gap-1.5">
                 <button
@@ -220,59 +190,19 @@ export function StoragePicker({
                 )}
 
                 {configuring?.name === extension.name && (
-                  <div className="ml-4 flex flex-col gap-3 rounded border border-line-2 bg-surface p-3">
-                    <div className="flex flex-col gap-1.5">
-                      <Label htmlFor={`${idPrefix}-connection-name`}>Name</Label>
-                      <Input
-                        id={`${idPrefix}-connection-name`}
-                        placeholder="Team store"
-                        value={draftName}
-                        onChange={(event) => setDraftName(event.target.value)}
-                      />
-                    </div>
-                    <ExtensionConfigForm
+                  <div className="ml-4">
+                    <ConnectionForm
                       extension={extension}
-                      value={draft}
-                      onChange={setDraft}
+                      idPrefix={`${idPrefix}-connection`}
+                      onSaved={(created) => {
+                        onChange({
+                          vector_store: created.provider,
+                          vector_store_connection_id: created.id,
+                        });
+                        setConfiguring(null);
+                      }}
+                      onCancel={() => setConfiguring(null)}
                     />
-                    {save.isError && (
-                      <p className="text-xs text-danger-ink" role="alert">
-                        {save.error instanceof UntestedConnection
-                          ? `Not saved: the connection test failed. ${save.error.message}`
-                          : save.error instanceof Error
-                            ? save.error.message
-                            : 'Could not save it.'}
-                      </p>
-                    )}
-                    <div className="flex gap-2">
-                      <Button
-                        type="button"
-                        size="sm"
-                        disabled={draftName.trim() === '' || save.isPending}
-                        onClick={() => save.mutate({})}
-                      >
-                        {save.isPending ? 'Testing…' : 'Save connection'}
-                      </Button>
-                      {save.error instanceof UntestedConnection && (
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="ghost"
-                          disabled={draftName.trim() === '' || save.isPending}
-                          onClick={() => save.mutate({ untested: true })}
-                        >
-                          Save without testing
-                        </Button>
-                      )}
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="secondary"
-                        onClick={() => setConfiguring(null)}
-                      >
-                        Cancel
-                      </Button>
-                    </div>
                   </div>
                 )}
               </div>

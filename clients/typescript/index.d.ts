@@ -3264,6 +3264,11 @@ export interface components {
             params: {
                 [key: string]: unknown;
             };
+            /**
+             * Pending Drops
+             * @default 0
+             */
+            pending_drops: number;
             /** Provider */
             provider: string;
             /**
@@ -3271,6 +3276,8 @@ export interface components {
              * Format: date-time
              */
             updated_at: string;
+            /** Used By */
+            used_by?: components["schemas"]["ConnectionUserOut"][];
         };
         /** ConnectionPage */
         ConnectionPage: {
@@ -3287,6 +3294,16 @@ export interface components {
             params?: {
                 [key: string]: unknown;
             } | null;
+        };
+        /**
+         * ConnectionUserOut
+         * @description A knowledge base that keeps something in a connection.
+         */
+        ConnectionUserOut: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
         };
         /**
          * ContractField
@@ -3478,6 +3495,17 @@ export interface components {
         };
         /** CredentialRequirement */
         CredentialRequirement: {
+            /** Display Options */
+            display_options?: {
+                [key: string]: {
+                    [key: string]: unknown[];
+                };
+            } | null;
+            /**
+             * Label
+             * @default
+             */
+            label: string;
             /**
              * Required
              * @default true
@@ -7778,6 +7806,45 @@ export interface components {
             current_password: string;
             /** New Password */
             new_password: string;
+        };
+        /**
+         * PendingDropOut
+         * @description 2.4: a collection a drop failed to remove. Retried every few minutes
+         *     while its connection exists; one whose connection is gone waits for
+         *     someone to remove it by hand and say so.
+         */
+        PendingDropOut: {
+            /** Attempts */
+            attempts: number;
+            /** Connection Id */
+            connection_id: string | null;
+            /** Connection Name */
+            connection_name: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Id */
+            id: string;
+            /** Index Key */
+            index_key: string;
+            /**
+             * Last Attempt At
+             * Format: date-time
+             */
+            last_attempt_at: string;
+            /** Last Error */
+            last_error: string;
+            /** Reason */
+            reason: string;
+            /** Vector Store */
+            vector_store: string;
+        };
+        /** PendingDropPage */
+        PendingDropPage: {
+            /** Items */
+            items: components["schemas"]["PendingDropOut"][];
         };
         /** PersonaCreate */
         PersonaCreate: {

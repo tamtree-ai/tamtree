@@ -24,6 +24,35 @@ export interface VectorStoreConnection {
   updated_at: string;
   /** B1: the API process's breaker for this connection. Absent on older rows. */
   health?: StoreHealth;
+  /** 3.4: the knowledge bases that live here or have an index generation here. */
+  used_by?: { id: string; name: string }[];
+  /** 3.4/2.4: collections here a drop failed to remove, still being retried. */
+  pending_drops?: number;
+}
+
+/** 2.4: a collection a drop failed to remove. */
+export interface PendingDrop {
+  id: string;
+  connection_id: string | null;
+  /** `null` once the connection is deleted: nothing will retry it then. */
+  connection_name: string | null;
+  vector_store: string;
+  index_key: string;
+  reason: 'kb_deleted' | 'retired' | 'cancelled';
+  attempts: number;
+  last_error: string;
+  created_at: string;
+  last_attempt_at: string;
+}
+
+/** B5: what a health probe found. `ok` is `null` for a store with no probe. */
+export interface StoreHealthCheck {
+  ok: boolean | null;
+  detail: string;
+  latency_ms: number | null;
+  breaker: StoreHealth;
+  checked_at: string;
+  cached: boolean;
 }
 
 /** knowledge-plugins B1: how a knowledge store has been answering lately. */
@@ -51,6 +80,29 @@ export const createVectorStoreConnection = (body: VectorStoreConnectionCreate) =
 
 export const deleteVectorStoreConnection = (id: string) =>
   api<void>(`/api/vector-store-connections/${id}`, { method: 'DELETE' });
+
+export interface VectorStoreConnectionUpdate {
+  name?: string;
+  credential_id?: string | null;
+  params?: Record<string, unknown>;
+}
+
+export const updateVectorStoreConnection = (id: string, body: VectorStoreConnectionUpdate) =>
+  api<VectorStoreConnection>(`/api/vector-store-connections/${id}`, { method: 'PATCH', body });
+
+/** B5: probe a saved connection now ("Check now" asks for a fresh answer). */
+export const checkVectorStoreConnection = (id: string, refresh = false) =>
+  api<StoreHealthCheck>(
+    `/api/vector-store-connections/${id}/health${refresh ? '?refresh=true' : ''}`,
+    { method: 'POST' },
+  );
+
+export const listPendingDrops = () =>
+  api<{ items: PendingDrop[] }>('/api/vector-store-connections/pending-drops');
+
+/** Stop retrying a drop: someone removed the collection themselves. */
+export const forgetPendingDrop = (id: string) =>
+  api<void>(`/api/vector-store-connections/pending-drops/${id}`, { method: 'DELETE' });
 
 /** What a store declares about itself, as the picker reads it. */
 export interface StoreCapabilities {

@@ -6369,6 +6369,44 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/vector-store-connections/pending-drops": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Pending Drops */
+        get: operations["list_pending_drops_api_vector_store_connections_pending_drops_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/vector-store-connections/pending-drops/{drop_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Forget Pending Drop
+         * @description Stop retrying: someone removed the collection themselves, or it no
+         *     longer matters. Tamtree never deletes anything for this.
+         */
+        delete: operations["forget_pending_drop_api_vector_store_connections_pending_drops__drop_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/vector-store-connections/{connection_id}": {
         parameters: {
             query?: never;
@@ -8376,6 +8414,11 @@ export interface components {
             params: {
                 [key: string]: unknown;
             };
+            /**
+             * Pending Drops
+             * @default 0
+             */
+            pending_drops: number;
             /** Provider */
             provider: string;
             /**
@@ -8383,6 +8426,8 @@ export interface components {
              * Format: date-time
              */
             updated_at: string;
+            /** Used By */
+            used_by?: components["schemas"]["ConnectionUserOut"][];
         };
         /** ConnectionPage */
         ConnectionPage: {
@@ -8399,6 +8444,16 @@ export interface components {
             params?: {
                 [key: string]: unknown;
             } | null;
+        };
+        /**
+         * ConnectionUserOut
+         * @description A knowledge base that keeps something in a connection.
+         */
+        ConnectionUserOut: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
         };
         /**
          * ContractField
@@ -8590,6 +8645,17 @@ export interface components {
         };
         /** CredentialRequirement */
         CredentialRequirement: {
+            /** Display Options */
+            display_options?: {
+                [key: string]: {
+                    [key: string]: unknown[];
+                };
+            } | null;
+            /**
+             * Label
+             * @default
+             */
+            label: string;
             /**
              * Required
              * @default true
@@ -12890,6 +12956,45 @@ export interface components {
             current_password: string;
             /** New Password */
             new_password: string;
+        };
+        /**
+         * PendingDropOut
+         * @description 2.4: a collection a drop failed to remove. Retried every few minutes
+         *     while its connection exists; one whose connection is gone waits for
+         *     someone to remove it by hand and say so.
+         */
+        PendingDropOut: {
+            /** Attempts */
+            attempts: number;
+            /** Connection Id */
+            connection_id: string | null;
+            /** Connection Name */
+            connection_name: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Id */
+            id: string;
+            /** Index Key */
+            index_key: string;
+            /**
+             * Last Attempt At
+             * Format: date-time
+             */
+            last_attempt_at: string;
+            /** Last Error */
+            last_error: string;
+            /** Reason */
+            reason: string;
+            /** Vector Store */
+            vector_store: string;
+        };
+        /** PendingDropPage */
+        PendingDropPage: {
+            /** Items */
+            items: components["schemas"]["PendingDropOut"][];
         };
         /** PersonaCreate */
         PersonaCreate: {
@@ -28019,6 +28124,55 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ConnectionOut"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_pending_drops_api_vector_store_connections_pending_drops_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PendingDropPage"];
+                };
+            };
+        };
+    };
+    forget_pending_drop_api_vector_store_connections_pending_drops__drop_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                drop_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

@@ -5,6 +5,7 @@
  */
 
 import { KNOWLEDGE_FOLDER, uploadAsset } from './assets';
+import type { StoreHealthCheck } from './vectorStores';
 import { api } from './api';
 
 /** The three retrieval strategies a KB / search call can use (§17.5). */
@@ -808,6 +809,10 @@ export const deleteDocument = (kbId: string, docId: string) =>
 
 export const reindexKnowledgeBase = (kbId: string) =>
   api<{ items: KbDocument[] }>(`/api/knowledge-bases/${kbId}/reindex`, { method: 'POST' });
+
+/** B5/3.4: is the store this KB lives in answering? The header's chip. */
+export const checkKnowledgeBaseHealth = (kbId: string) =>
+  api<StoreHealthCheck>(`/api/knowledge-bases/${kbId}/health`, { method: 'POST' });
 
 /** 2.3: what a rebuild on the KB's saved settings would do. */
 export const getRebuildPreflight = (kbId: string) =>

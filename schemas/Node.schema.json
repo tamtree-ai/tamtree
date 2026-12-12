@@ -3,6 +3,30 @@
     "CredentialRequirement": {
       "additionalProperties": false,
       "properties": {
+        "display_options": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "additionalProperties": {
+                  "items": {},
+                  "type": "array"
+                },
+                "type": "object"
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Display Options"
+        },
+        "label": {
+          "default": "",
+          "title": "Label",
+          "type": "string"
+        },
         "required": {
           "default": true,
           "title": "Required",

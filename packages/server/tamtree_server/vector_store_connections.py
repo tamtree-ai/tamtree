@@ -47,6 +47,7 @@ from tamtree_server.store_health import (
 from tamtree_server.v1 import ApiError, DepsDep, V1Deps
 from tamtree_server.vector_store_resolution import (
     CONNECTION_SELECT,
+    ConnectionMisconfiguredError,
     adapter_for_connection,
     connection_params,
     resolve_kb_adapter,
@@ -88,6 +89,13 @@ class ConnectionUpdate(BaseModel):
     params: dict[str, Any] | None = None
 
 
+class ConnectionUserOut(BaseModel):
+    """A knowledge base that keeps something in a connection."""
+
+    id: str
+    name: str
+
+
 class ConnectionOut(BaseModel):
     id: str
     name: str
@@ -103,6 +111,11 @@ class ConnectionOut(BaseModel):
     #: `open` (searches refused until the cooldown passes). A worker keeps its
     #: own; this is the view from where the request landed.
     health: Literal["healthy", "degraded", "open"] = "healthy"
+    #: 3.4: the knowledge bases that live here, or have an index generation
+    #: here (a store move's old or new copy). Each one keeps it from deletion.
+    used_by: list[ConnectionUserOut] = Field(default_factory=list)
+    #: 3.4/2.4: collections here that a drop failed to remove, still retried.
+    pending_drops: int = 0
 
 
 def connection_health(registry: Any, workspace_id: str, connection_id: str) -> BreakerStatus:
@@ -238,10 +251,86 @@ async def list_connections(ctx: WorkspaceDep, deps: DepsDep) -> ConnectionPage:
     async with deps.db.begin() as conn:
         await set_tenant(conn, ctx.workspace_id)
         rows = (await conn.execute(text(f"{_SELECT} ORDER BY name"))).all()
+        users = await _users(conn)
+        drops = await _drop_counts(conn)
     items = [_out(row) for row in rows]
     for item in items:
         item.health = connection_health(deps.registry, ctx.workspace_id, item.id)
+        item.used_by = users.get(item.id, [])
+        item.pending_drops = drops.get(item.id, 0)
     return ConnectionPage(items=items)
+
+
+async def _users(conn: Any, connection_id: str | None = None) -> dict[str, list[ConnectionUserOut]]:
+    """Each connection's knowledge bases: the ones that name it, and the ones
+    with an index generation in it (2.2). By connection id, names in order."""
+    rows = (
+        await conn.execute(
+            text(
+                "SELECT DISTINCT used.connection_id, k.id, k.name FROM ("
+                " SELECT vector_store_connection_id AS connection_id, id AS kb_id"
+                "  FROM knowledge_bases WHERE vector_store_connection_id IS NOT NULL"
+                " UNION SELECT connection_id, kb_id FROM kb_index_generations"
+                "  WHERE connection_id IS NOT NULL"
+                ") used JOIN knowledge_bases k ON k.id = used.kb_id"
+                " WHERE CAST(:id AS uuid) IS NULL OR used.connection_id = CAST(:id AS uuid)"
+                " ORDER BY k.name"
+            ),
+            {"id": connection_id},
+        )
+    ).all()
+    found: dict[str, list[ConnectionUserOut]] = {}
+    for row in rows:
+        found.setdefault(str(row.connection_id), []).append(
+            ConnectionUserOut(id=str(row.id), name=str(row.name))
+        )
+    return found
+
+
+async def _drop_counts(conn: Any) -> dict[str, int]:
+    rows = (
+        await conn.execute(
+            text(
+                "SELECT connection_id, count(*) AS n FROM kb_store_tombstones"
+                " WHERE connection_id IS NOT NULL GROUP BY connection_id"
+            )
+        )
+    ).all()
+    return {str(row.connection_id): int(row.n) for row in rows}
+
+
+async def _check_credential(
+    conn: Any, deps: V1Deps, provider: str, credential_id: str | None
+) -> None:
+    """3.6: the credential exists in this workspace (RLS makes another's
+    invisible) and is a type the store accepts, said before the database's
+    foreign key says it as "a connection with that name already exists"."""
+    if not credential_id:
+        return
+    row = (
+        await conn.execute(
+            text("SELECT type FROM credentials WHERE id = CAST(:id AS uuid)"),
+            {"id": credential_id},
+        )
+    ).first()
+    if row is None:
+        raise ApiError(422, "validation_error", "that credential does not exist in this workspace")
+    manifest = extension_manifest_of(resolve_adapter(deps.registry, provider))
+    accepted = sorted({c.type for c in (manifest.credentials if manifest else [])})
+    if accepted and str(row.type) not in accepted:
+        raise ApiError(
+            422,
+            "validation_error",
+            f"this store takes a {' or '.join(accepted)} credential, not {row.type}",
+        )
+
+
+def _integrity(error: IntegrityError, name: str | None) -> ApiError:
+    """3.6: a unique violation is a taken name; anything else (a credential
+    deleted between the check and the write) is not, and says so."""
+    if "unique" in str(error.orig).lower() or "duplicate" in str(error.orig).lower():
+        return ApiError(409, "conflict", f"a connection named {name!r} already exists")
+    return ApiError(422, "validation_error", "that credential does not exist in this workspace")
 
 
 @connections_router.post("", status_code=201)
@@ -253,6 +342,7 @@ async def create_connection(
     connection_id = str(uuid7())
     async with deps.db.begin() as conn:
         await set_tenant(conn, ctx.workspace_id)
+        await _check_credential(conn, deps, body.provider, body.credential_id)
         try:
             await conn.execute(
                 text(
@@ -270,9 +360,7 @@ async def create_connection(
                 },
             )
         except IntegrityError as error:
-            raise ApiError(
-                409, "conflict", f"a connection named {body.name!r} already exists"
-            ) from error
+            raise _integrity(error, body.name) from error
         row = (await conn.execute(text(f"{_SELECT} WHERE id = :id"), {"id": connection_id})).first()
     if row is None:
         raise ApiError(500, "internal", "connection create failed")
@@ -303,6 +391,7 @@ async def update_connection(
         )
         validated = validate_connection(deps, current.provider, params, credential_id)
         await _guard_hosts(validated)
+        await _check_credential(conn, deps, current.provider, credential_id)
         fields: dict[str, Any] = {"params": json.dumps(validated), "credential_id": credential_id}
         if body.name is not None:
             fields["name"] = body.name
@@ -319,7 +408,7 @@ async def update_connection(
                 {**fields, "id": connection_id},
             )
         except IntegrityError as error:
-            raise ApiError(409, "conflict", "a connection with that name already exists") from error
+            raise _integrity(error, body.name) from error
         row = (await conn.execute(text(f"{_SELECT} WHERE id = :id"), {"id": connection_id})).first()
     if row is None:
         raise ApiError(500, "internal", "connection update failed")
@@ -337,17 +426,11 @@ async def delete_connection(connection_id: str, ctx: WorkspaceDep, deps: DepsDep
     """
     async with deps.db.begin() as conn:
         await set_tenant(conn, ctx.workspace_id)
-        in_use = (
-            await conn.execute(
-                text(
-                    "SELECT name FROM knowledge_bases"
-                    " WHERE vector_store_connection_id = :id ORDER BY name"
-                ),
-                {"id": connection_id},
-            )
-        ).all()
+        # 2.2: a KB with an index generation here counts too (the old copy
+        # of a store move waiting to retire, or a rebuild's new one).
+        in_use = (await _users(conn, connection_id)).get(connection_id, [])
         if in_use:
-            names = ", ".join(str(row.name) for row in in_use)
+            names = ", ".join(user.name for user in in_use)
             raise ApiError(
                 409,
                 "conflict",
@@ -361,6 +444,81 @@ async def delete_connection(connection_id: str, ctx: WorkspaceDep, deps: DepsDep
         ).first()
     if deleted is None:
         raise ApiError(404, "not_found", f"connection {connection_id} not found")
+    return Response(status_code=204)
+
+
+class PendingDropOut(BaseModel):
+    """2.4: a collection a drop failed to remove. Retried every few minutes
+    while its connection exists; one whose connection is gone waits for
+    someone to remove it by hand and say so."""
+
+    id: str
+    connection_id: str | None
+    #: `None` once the connection is deleted.
+    connection_name: str | None
+    vector_store: str
+    index_key: str
+    reason: str
+    attempts: int
+    last_error: str
+    created_at: datetime
+    last_attempt_at: datetime
+
+
+class PendingDropPage(BaseModel):
+    items: list[PendingDropOut]
+
+
+@connections_router.get("/pending-drops")
+async def list_pending_drops(ctx: WorkspaceDep, deps: DepsDep) -> PendingDropPage:
+    async with deps.db.begin() as conn:
+        await set_tenant(conn, ctx.workspace_id)
+        rows = (
+            await conn.execute(
+                text(
+                    "SELECT t.id, t.connection_id, c.name AS connection_name, t.vector_store,"
+                    " t.index_key, t.reason, t.attempts, t.last_error, t.created_at,"
+                    " t.last_attempt_at FROM kb_store_tombstones t"
+                    " LEFT JOIN vector_store_connections c ON c.id = t.connection_id"
+                    " ORDER BY t.created_at"
+                )
+            )
+        ).all()
+    return PendingDropPage(
+        items=[
+            PendingDropOut(
+                id=str(row.id),
+                connection_id=str(row.connection_id) if row.connection_id is not None else None,
+                connection_name=(
+                    str(row.connection_name) if row.connection_name is not None else None
+                ),
+                vector_store=str(row.vector_store or ""),
+                index_key=str(row.index_key),
+                reason=str(row.reason),
+                attempts=int(row.attempts),
+                last_error=str(row.last_error or ""),
+                created_at=row.created_at,
+                last_attempt_at=row.last_attempt_at,
+            )
+            for row in rows
+        ]
+    )
+
+
+@connections_router.delete("/pending-drops/{drop_id}", status_code=204)
+async def forget_pending_drop(drop_id: str, ctx: WorkspaceDep, deps: DepsDep) -> Response:
+    """Stop retrying: someone removed the collection themselves, or it no
+    longer matters. Tamtree never deletes anything for this."""
+    async with deps.db.begin() as conn:
+        await set_tenant(conn, ctx.workspace_id)
+        gone = (
+            await conn.execute(
+                text("DELETE FROM kb_store_tombstones WHERE id = :id RETURNING id"),
+                {"id": drop_id},
+            )
+        ).first()
+    if gone is None:
+        raise ApiError(404, "not_found", f"pending drop {drop_id} not found")
     return Response(status_code=204)
 
 
@@ -388,7 +546,7 @@ async def connection_health_check(
                 vector_store=str(row.provider),
                 connection_id=connection_id,
             )
-        except UnknownVectorStoreError as error:
+        except (UnknownVectorStoreError, ConnectionMisconfiguredError) as error:
             raise ApiError(422, "validation_error", str(error)) from error
     return await check_store_health(
         adapter,

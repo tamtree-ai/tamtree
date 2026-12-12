@@ -11,7 +11,12 @@ import type {
   ProbeResult,
 } from '../../lib/extensions';
 import type { ParamField } from '../../editor/types';
-import { ExtensionConfigForm, type ExtensionConfigValue } from './ExtensionConfigForm';
+import {
+  activeCredentialId,
+  ExtensionConfigForm,
+  type ExtensionConfigValue,
+  visibleCredentials,
+} from './ExtensionConfigForm';
 import { LOAD_OPTIONS_METHODS } from '../fields/paramFields';
 import acmeTickets from '../__fixtures__/acme-tickets.extension.json';
 
@@ -468,5 +473,54 @@ describe('ExtensionConfigForm', () => {
       await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(/connected/i));
       expect(screen.queryByText(/on the first page/i)).toBeNull();
     });
+  });
+});
+
+describe('credential slots by auth mode (knowledge indexing 3.4)', () => {
+  const modes = extension({
+    params: [
+      {
+        name: 'auth_mode',
+        label: 'Authentication',
+        type: 'options',
+        default: 'basic',
+        options: [
+          { label: 'Basic', value: 'basic' },
+          { label: 'API key', value: 'api_key' },
+        ],
+      } as ParamField,
+    ],
+    credentials: [
+      {
+        type: 'basic_auth',
+        required: false,
+        label: 'Basic auth credential',
+        display_options: { show: { auth_mode: ['basic'] } },
+      },
+      {
+        type: 'api_key',
+        required: false,
+        label: 'API key credential',
+        display_options: { show: { auth_mode: ['api_key'] } },
+      },
+    ],
+  });
+
+  it('shows only the chosen mode’s slot, under its label', () => {
+    expect(visibleCredentials(modes, {}).map((c) => c.type)).toEqual(['basic_auth']);
+    expect(visibleCredentials(modes, { auth_mode: 'api_key' }).map((c) => c.type)).toEqual([
+      'api_key',
+    ]);
+  });
+
+  it('sends the credential of the mode in use, not one left behind', () => {
+    const value: ExtensionConfigValue = {
+      config: { auth_mode: 'api_key' },
+      credentials: { basic_auth: 'cred-basic', api_key: 'cred-key' },
+    };
+    expect(activeCredentialId(modes, value)).toBe('cred-key');
+    expect(activeCredentialId(modes, { ...value, config: { auth_mode: 'basic' } })).toBe(
+      'cred-basic',
+    );
   });
 });

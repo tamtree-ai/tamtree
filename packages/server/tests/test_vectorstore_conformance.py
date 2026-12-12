@@ -639,3 +639,72 @@ class TestQdrantCollectionLifecycle(CollectionLifecycleContract):
 
     def make_adapter(self) -> VectorStoreAdapter:
         return QdrantAdapter(self.url, None)
+
+
+async def test_qdrant_runs_keyword_and_hybrid_natively_on_a_sparse_collection(
+    qdrant_container: str,
+) -> None:
+    """3.5b: a collection built since 2.17.0 carries BM25 sparse vectors, so
+    keyword search is scored by Qdrant and hybrid is fused there."""
+    adapter = QdrantAdapter(qdrant_container, None)
+    ws, kb, doc = str(uuid.uuid4()), str(uuid.uuid4()), str(uuid.uuid4())
+    await adapter.create(ws, kb, 4, "cosine")
+    info = await adapter._client.get_collection(QdrantAdapter._collection(ws, kb))
+    assert "bm25" in (info.config.params.sparse_vectors or {})
+    chunks = [
+        _chunk(doc, 0, _CAT, [1.0, 0.0, 0.0, 0.0]),
+        _chunk(doc, 1, _DOG, [0.0, 1.0, 0.0, 0.0]),
+        _chunk(doc, 2, _REV, [0.0, 0.0, 1.0, 0.0]),
+    ]
+    await adapter.upsert(ws, kb, chunks)
+
+    keyword = await adapter.keyword_search(ws, kb, "revenue forecast", 3)
+    assert [hit.chunk.text for hit in keyword][:1] == [_REV]
+    assert all(hit.score > 0 for hit in keyword)
+    assert [hit.score for hit in keyword] == sorted((hit.score for hit in keyword), reverse=True)
+
+    hybrid = await adapter.hybrid_search(ws, kb, "dog barked", [0.0, 1.0, 0.0, 0.0], 3)
+    assert hybrid[0].chunk.text == _DOG
+    weighted = await adapter.hybrid_search(
+        ws, kb, "dog barked", [0.0, 1.0, 0.0, 0.0], 3, alpha=0.8, explain=True
+    )
+    assert weighted[0].chunk.text == _DOG
+    assert weighted[0].debug is not None
+
+
+async def test_qdrant_a_collection_from_before_keeps_the_filter_grade_path(
+    qdrant_container: str,
+) -> None:
+    """A collection built before 3.5b has no sparse vector. Its keyword and
+    hybrid search keep working, in-process, until a rebuild."""
+    from qdrant_client import models as qm
+
+    adapter = QdrantAdapter(qdrant_container, None)
+    ws, kb, doc = str(uuid.uuid4()), str(uuid.uuid4()), str(uuid.uuid4())
+    coll = QdrantAdapter._collection(ws, kb)
+    await adapter._client.create_collection(
+        coll, vectors_config=qm.VectorParams(size=4, distance=qm.Distance.COSINE)
+    )
+    await adapter._client.create_payload_index(
+        coll,
+        field_name="text",
+        field_schema=qm.TextIndexParams(
+            type=qm.TextIndexType.TEXT,
+            tokenizer=qm.TokenizerType.WORD,
+            min_token_len=2,
+            max_token_len=30,
+            lowercase=True,
+        ),
+    )
+    await adapter.upsert(
+        ws,
+        kb,
+        [
+            _chunk(doc, 0, _CAT, [1.0, 0.0, 0.0, 0.0]),
+            _chunk(doc, 1, _REV, [0.0, 0.0, 1.0, 0.0]),
+        ],
+    )
+    keyword = await adapter.keyword_search(ws, kb, "revenue forecast", 3)
+    assert [hit.chunk.text for hit in keyword] == [_REV]
+    hybrid = await adapter.hybrid_search(ws, kb, "revenue", [0.0, 0.0, 1.0, 0.0], 3)
+    assert hybrid[0].chunk.text == _REV

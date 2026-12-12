@@ -32,29 +32,32 @@ id maps deterministically to `uuid5(_POINT_NS, chunk.id)`. The original chunk id
 document id, ord, text and metadata all ride in the point payload; searches
 reconstruct `Chunk` from the payload, never from the point id.
 
-Capabilities: `native_hybrid=False`, `native_keyword=False`. Hybrid therefore
-uses the base class's RRF (k=60) fallback over dense + keyword. Keyword is
+Capabilities (3.5b): `native_hybrid=True`, `native_keyword=True`. Every
+collection built since contracts 2.17.0 carries a `bm25` sparse vector (term
+weights here, IDF applied by Qdrant), so keyword search is scored BM25 and
+hybrid fuses dense and sparse with Qdrant's RRF at core's k. A weighted or
+explained hybrid search fuses in-process instead. An older collection, with no
+sparse vector, keeps the paths below until a rebuild. There, keyword is
 **approximate BM25** over the full-text payload index on `text`, which gives
 unscored matches only: stop words are dropped from the query; each remaining
 term's document frequency comes from a `count` on the index; candidates are
 fetched for the rarest terms first, up to `_KEYWORD_CANDIDATES` points; and
 the candidates are ranked in Python by BM25 with those frequencies. A chunk
 that matches only very common terms past the candidate budget is not seen,
-which costs little since BM25 ranks such chunks low anyway. Exact lexical
-scoring needs sparse vectors in the collection (a re-index of every existing
-knowledge base); callers wanting it today stay on pgvector's tsvector path.
+which costs little since BM25 ranks such chunks low anyway.
 """
 
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import math
 import re
 import time
 import uuid
 from collections.abc import AsyncIterator, Sequence
 from contextlib import suppress
-from typing import TYPE_CHECKING, Any, ClassVar
+from typing import TYPE_CHECKING, Any, ClassVar, cast
 
 from tamtree_plugin_sdk import (
     GROUP_VECTOR_STORES,
@@ -179,6 +182,21 @@ _METRICS: dict[str, str] = {value: key for key, value in _DISTANCES.items()}
 #: turn a Euclid *distance* (lower is nearer) into a higher-is-better score.
 _DISTANCE_OF: dict[str, str] = {}
 
+#: 3.5b: the sparse vector every collection built since 2.17.0 carries: BM25
+#: term weights, with Qdrant applying the IDF half itself (`Modifier.IDF`).
+_SPARSE = "bm25"
+#: BM25's average document length, fixed rather than measured: Qdrant holds
+#: the IDF statistics, not the lengths, so the length norm needs a constant
+#: (fastembed's BM25 makes the same choice).
+_BM25_AVGDL = 256.0
+#: A collection's sparse support, once seen in this process. A collection made
+#: before 3.5b has none and keeps the filter-grade keyword path until a
+#: rebuild builds a new generation with it.
+_SPARSE_OF: dict[str, bool] = {}
+#: RRF's constant, the same as core's in-process fusion, so a relevance floor
+#: means the same thing whichever side fused.
+_RRF_K = 60
+
 #: 3.5a: one client per connection, shared by every adapter bound to it.
 _CLIENTS: ClientCache[Any] = ClientCache(close=lambda client: client.close())
 
@@ -217,7 +235,11 @@ class QdrantAdapter(VectorStoreAdapterBase):
     # collection is created and Qdrant cannot change it in place, so core refuses
     # a metric change on a populated KB rather than letting the setting drift
     # away from what the store is actually computing (D-K2).
-    capabilities = AdapterCapabilities(native_hybrid=False, native_keyword=False, fixed_metric=True)
+    # 3.5b: hybrid and keyword search are native (BM25 sparse vectors fused
+    # with dense by Qdrant's RRF) on every collection built since 2.17.0. One
+    # built before keeps the filter-grade keyword path and in-process fusion
+    # until a rebuild gives it the sparse vector.
+    capabilities = AdapterCapabilities(native_hybrid=True, native_keyword=True, fixed_metric=True)
     # §17.8: what the inventory and the connection form render. `native_keyword`
     # is False and the badge says so — a filter-grade keyword path is not BM25,
     # and a user choosing a store deserves to know that before they index.
@@ -225,11 +247,12 @@ class QdrantAdapter(VectorStoreAdapterBase):
         name="qdrant",
         display_name="Qdrant",
         description=(
-            "External vector store. Dense search is native; keyword search ranks "
-            "by approximate BM25, and hybrid fuses the two with RRF in-process."
+            "External vector store. Dense, BM25 keyword and hybrid search all run "
+            "in Qdrant (hybrid fuses the two with RRF). A knowledge base indexed "
+            "before this needs a rebuild for native keyword and hybrid search."
         ),
         group_label="Bring your own",
-        badges=["local hybrid (RRF)", "approximate BM25 keyword"],
+        badges=["native hybrid (RRF)", "BM25 keyword"],
         # 3.3: Test connection does the whole job on a temporary collection.
         supports_probe=True,
         params=[
@@ -299,7 +322,7 @@ class QdrantAdapter(VectorStoreAdapterBase):
             max_dims=65_536,
             metrics=["cosine", "dot", "l2"],
             keyword="scored",
-            hybrid=False,
+            hybrid=True,
         )
         if not url:
             return found.model_copy(update={"detail": "Enter the Qdrant URL."}).model_dump()
@@ -451,6 +474,7 @@ class QdrantAdapter(VectorStoreAdapterBase):
             await self._client.delete_collection(coll)
         _INDEXED.discard(coll)
         _DISTANCE_OF.pop(coll, None)
+        _SPARSE_OF.pop(coll, None)
 
     async def count(self, workspace_id: str, key: str) -> int:
         coll = self._collection(workspace_id, key)
@@ -480,6 +504,7 @@ class QdrantAdapter(VectorStoreAdapterBase):
             await self._client.create_collection(
                 coll,
                 vectors_config=qm.VectorParams(size=dim, distance=qm.Distance(distance)),
+                sparse_vectors_config={_SPARSE: qm.SparseVectorParams(modifier=qm.Modifier.IDF)},
             )
         except Exception:
             # Raced: another worker created it between the check and here.
@@ -488,6 +513,7 @@ class QdrantAdapter(VectorStoreAdapterBase):
                 raise
             await self._check_shape(coll, dim, metric)
         _DISTANCE_OF[coll] = distance
+        _SPARSE_OF[coll] = True
         # Full-text index over `text` powers the filter-grade keyword candidate fetch.
         await self._client.create_payload_index(
             coll,
@@ -509,6 +535,7 @@ class QdrantAdapter(VectorStoreAdapterBase):
         distance = getattr(getattr(vectors, "distance", None), "value", None)
         if distance is not None:
             _DISTANCE_OF[coll] = str(distance)
+        _SPARSE_OF[coll] = _SPARSE in (getattr(info.config.params, "sparse_vectors", None) or {})
         return (None if size is None else int(size)), (None if distance is None else str(distance))
 
     async def _check_shape(self, coll: str, dim: int, metric: str) -> None:
@@ -525,6 +552,12 @@ class QdrantAdapter(VectorStoreAdapterBase):
         if coll not in _DISTANCE_OF:
             await self._shape(coll)
         return _DISTANCE_OF.get(coll)
+
+    async def _sparse(self, coll: str) -> bool:
+        """3.5b: whether this collection carries the BM25 sparse vector."""
+        if coll not in _SPARSE_OF:
+            await self._shape(coll)
+        return _SPARSE_OF.get(coll, False)
 
     async def _ensure_lookup_indexes(self, coll: str) -> None:
         """3.5a: `document_id` (keyword) and `ord` (integer) payload indexes.
@@ -635,6 +668,25 @@ class QdrantAdapter(VectorStoreAdapterBase):
         # this caller (e.g. a forged kb_id): no-op, never auto-create (§7.1).
         if not await client.collection_exists(coll):
             return
+        if await self._sparse(coll):
+            # 3.5b: the dense vector under the default (unnamed) name, and the
+            # chunk's BM25 term weights beside it.
+            sparse = {
+                chunk.id: _sparse_document(chunk.text)
+                for chunk in chunks
+                if chunk.embedding is not None
+            }
+            points = [
+                qm.PointStruct(
+                    id=point.id,
+                    vector={
+                        "": [float(value) for value in cast("list[float]", point.vector)],
+                        _SPARSE: sparse[str((point.payload or {})["chunk_id"])],
+                    },
+                    payload=point.payload,
+                )
+                for point in points
+            ]
         # wait=True so a subsequent search in the same request sees the writes.
         await client.upsert(coll, points=points, wait=True)
 
@@ -803,6 +855,82 @@ class QdrantAdapter(VectorStoreAdapterBase):
             for p in resp.points
         ]
 
+    async def hybrid_search(
+        self,
+        workspace_id: str,
+        kb_id: str,
+        query: str,
+        embedding: list[float],
+        k: int,
+        filters: dict[str, Any] | None = None,
+        *,
+        alpha: float | None = None,
+        explain: bool = False,
+        metric: str = "cosine",
+    ) -> list[ScoredChunk]:
+        """3.5b: dense and BM25 sparse fused by Qdrant (Query API prefetch,
+        RRF at core's k), in one round trip. A weighted (`alpha`) or explained
+        search, and a collection without the sparse vector, fuse in-process as
+        the base class does, so their rankings are exactly what they were."""
+        from qdrant_client import models as qm
+
+        coll = self._collection(workspace_id, kb_id)
+        if not await self._client.collection_exists(coll):
+            return []
+        tokens = _keyword_terms(query)
+        if alpha is not None or explain or not tokens or not await self._sparse(coll):
+            return await self._fused_in_process(
+                workspace_id, kb_id, query, embedding, k, filters, alpha, explain, metric
+            )
+        conditions = _metadata_conditions(filters)
+        only = qm.Filter(must=conditions) if conditions else None
+        resp = await self._client.query_points(
+            coll,
+            prefetch=[
+                qm.Prefetch(query=list(embedding), limit=k, filter=only),
+                qm.Prefetch(query=_sparse_query(tokens), using=_SPARSE, limit=k, filter=only),
+            ],
+            query=qm.RrfQuery(rrf=qm.Rrf(k=_RRF_K)),
+            limit=k,
+            with_payload=True,
+        )
+        return [
+            ScoredChunk(chunk=_chunk_from_payload(p.payload), score=float(p.score))
+            for p in resp.points
+        ]
+
+    async def _fused_in_process(
+        self,
+        workspace_id: str,
+        kb_id: str,
+        query: str,
+        embedding: list[float],
+        k: int,
+        filters: dict[str, Any] | None,
+        alpha: float | None,
+        explain: bool,
+        metric: str,
+    ) -> list[ScoredChunk]:
+        """The base class's weighted RRF. It refuses to run for an adapter
+        declaring `native_hybrid`, which this one does, so it is reached
+        through a copy of the capabilities that says otherwise."""
+        original = self.capabilities
+        try:
+            self.capabilities = original.model_copy(update={"native_hybrid": False})
+            return await super().hybrid_search(
+                workspace_id,
+                kb_id,
+                query,
+                embedding,
+                k,
+                filters,
+                alpha=alpha,
+                explain=explain,
+                metric=metric,
+            )
+        finally:
+            self.capabilities = original
+
     async def keyword_search(
         self,
         workspace_id: str,
@@ -811,7 +939,8 @@ class QdrantAdapter(VectorStoreAdapterBase):
         k: int,
         filters: dict[str, Any] | None = None,
     ) -> list[ScoredChunk]:
-        """Approximate BM25: see the module docstring for what is approximate."""
+        """BM25. Native on a collection with the sparse vector (3.5b);
+        approximate on an older one (see the module docstring)."""
         from qdrant_client import models as qm
 
         coll = self._collection(workspace_id, kb_id)
@@ -822,6 +951,22 @@ class QdrantAdapter(VectorStoreAdapterBase):
         if not tokens:
             return []
         metadata = _metadata_conditions(filters)
+        if await self._sparse(coll):
+            # 3.5b: scored BM25, natively: the query's terms against the
+            # chunks' sparse weights, with Qdrant's IDF.
+            resp = await client.query_points(
+                coll,
+                query=_sparse_query(tokens),
+                using=_SPARSE,
+                limit=k,
+                with_payload=True,
+                query_filter=qm.Filter(must=metadata) if metadata else None,
+            )
+            return [
+                ScoredChunk(chunk=_chunk_from_payload(p.payload), score=float(p.score))
+                for p in resp.points
+                if p.score > 0
+            ]
 
         def matching(token: str) -> Any:
             # The token condition is *required* alongside the P6.7 metadata
@@ -865,6 +1010,41 @@ class QdrantAdapter(VectorStoreAdapterBase):
             for point, score in ranked[:k]
             if score > 0
         ]
+
+
+def _term_id(term: str) -> int:
+    """A term's sparse index: a stable 31-bit hash, the same in every process
+    and release, since it is stored with every chunk."""
+    return int.from_bytes(hashlib.blake2b(term.encode(), digest_size=4).digest(), "little") & (
+        0x7FFFFFFF
+    )
+
+
+def _sparse_document(text: str) -> Any:
+    """3.5b: a chunk's BM25 term weights (the TF half; Qdrant's IDF modifier
+    supplies the rest), over the same tokens and stop words keyword search
+    uses."""
+    from qdrant_client import models as qm
+
+    terms = [t for t in _tokenize(text) if 2 <= len(t) <= 30 and t not in _STOP_WORDS]
+    counts: dict[int, int] = {}
+    for term in terms:
+        index = _term_id(term)
+        counts[index] = counts.get(index, 0) + 1
+    norm = _BM25_K1 * (1 - _BM25_B + _BM25_B * len(terms) / _BM25_AVGDL)
+    indices = sorted(counts)
+    return qm.SparseVector(
+        indices=indices,
+        values=[counts[i] * (_BM25_K1 + 1) / (counts[i] + norm) for i in indices],
+    )
+
+
+def _sparse_query(tokens: Sequence[str]) -> Any:
+    """3.5b: a query's terms, each weighted once."""
+    from qdrant_client import models as qm
+
+    indices = sorted({_term_id(token) for token in tokens})
+    return qm.SparseVector(indices=indices, values=[1.0] * len(indices))
 
 
 def _keyword_terms(query: str) -> list[str]:

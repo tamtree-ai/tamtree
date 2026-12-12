@@ -127,6 +127,12 @@ section as the GitHub Release notes (see `RELEASING.md`).
   the "whole knowledge base as context" mode, test-question drafting and the
   coming passage browser need. Plugin authors: `ClientCache` (contracts
   2.16.0) is the shared, bounded client cache.
+- **Qdrant searches by keyword and hybrid natively.** A Qdrant collection
+  built now carries BM25 term weights beside its vectors. Keyword search is
+  ranked by Qdrant, and hybrid search fuses meaning and keywords in one call
+  instead of an approximate keyword match combined in Tamtree. Knowledge
+  bases indexed before this keep working as they did; rebuild one (Rebuild
+  index) to give it native keyword and hybrid search.
 - **Rebuilding a knowledge base no longer takes it offline.** Re-index
   everything, or saving a new embedding model, store or distance metric on a
   knowledge base that already has documents, now builds a second index beside

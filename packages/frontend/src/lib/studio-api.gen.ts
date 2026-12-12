@@ -3837,6 +3837,29 @@ export interface paths {
         patch: operations["update_kb_api_knowledge_bases__kb_id__patch"];
         trace?: never;
     };
+    "/api/knowledge-bases/{kb_id}/answer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Answer Kb
+         * @description 4.6: what an agent would answer from this search. The same search the
+         *     Test tab runs, its passages numbered as an agent sees them and wrapped as
+         *     untrusted (SEC-F2), then one completion with the chosen model, ledgered as
+         *     this knowledge base's query spend. Editors only: it spends model tokens.
+         */
+        post: operations["answer_kb_api_knowledge_bases__kb_id__answer_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/knowledge-bases/{kb_id}/documents": {
         parameters: {
             query?: never;
@@ -4262,6 +4285,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/knowledge-bases/{kb_id}/split-preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Split Preview
+         * @description 4.4: how a document would be cut into pieces — parse and split, with
+         *     no embedding, nothing stored and nothing sent to a model — so a splitting
+         *     change can be seen before a rebuild applies it to everything.
+         *
+         *     The built-in parser and splitter, which is what every KB without a
+         *     pipeline plugin uses; a KB with its own says so in `warnings`. Editors
+         *     only, like the add-document preview.
+         */
+        post: operations["split_preview_api_knowledge_bases__kb_id__split_preview_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/knowledge-bases/{kb_id}/sync": {
         parameters: {
             query?: never;
@@ -4291,6 +4340,67 @@ export interface paths {
          */
         post: operations["sync_kb_api_knowledge_bases__kb_id__sync_post"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/knowledge-bases/{kb_id}/test-questions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Test Questions
+         * @description 4.7: the questions this knowledge base should keep answering.
+         */
+        get: operations["list_test_questions_api_knowledge_bases__kb_id__test_questions_get"];
+        put?: never;
+        /** Add Test Question */
+        post: operations["add_test_question_api_knowledge_bases__kb_id__test_questions_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/knowledge-bases/{kb_id}/test-questions/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Run Test Questions
+         * @description 4.7: search every saved question with one configuration, or two side
+         *     by side, and say how often the expected document came back first (hit
+         *     rate) and anywhere in the top k (recall@k). The same search the Test tab
+         *     runs, so each question costs one query embedding per configuration.
+         */
+        post: operations["run_test_questions_api_knowledge_bases__kb_id__test_questions_run_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/knowledge-bases/{kb_id}/test-questions/{question_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete Test Question */
+        delete: operations["delete_test_question_api_knowledge_bases__kb_id__test_questions__question_id__delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -7118,6 +7228,19 @@ export interface components {
             tool_count: number;
             /** Version */
             version: number;
+        };
+        /** AnswerCitationOut */
+        AnswerCitationOut: {
+            /** Chunk Id */
+            chunk_id: string;
+            /** Document Id */
+            document_id: string;
+            /** Document Title */
+            document_title: string;
+            /** N */
+            n: number;
+            /** Text */
+            text: string;
         };
         /** AppIn */
         AppIn: {
@@ -11361,6 +11484,81 @@ export interface components {
             /** Profile Name */
             profile_name: string | null;
         };
+        /** KbAnswerOut */
+        KbAnswerOut: {
+            /** Answer */
+            answer: string;
+            /** Citations */
+            citations: components["schemas"]["AnswerCitationOut"][];
+            /** Passages */
+            passages: number;
+            search: components["schemas"]["KbSearchResponse"];
+        };
+        /**
+         * KbAnswerRequest
+         * @description 4.6: a search, then an answer written from what it found.
+         */
+        KbAnswerRequest: {
+            /** Alpha */
+            alpha?: number | null;
+            /** Also Search */
+            also_search?: string[];
+            /** Budget Profile */
+            budget_profile?: string | null;
+            /**
+             * Explain
+             * @default false
+             */
+            explain: boolean;
+            /** Filters */
+            filters?: {
+                [key: string]: string | number | boolean;
+            } | null;
+            /**
+             * Filters Mode
+             * @default merge
+             * @enum {string}
+             */
+            filters_mode: "merge" | "replace";
+            /** Full Context */
+            full_context?: boolean | null;
+            /** K */
+            k?: number | null;
+            /** Max Rounds */
+            max_rounds?: number | null;
+            /** Mode */
+            mode?: string | null;
+            /** Neighbor Radius */
+            neighbor_radius?: number | null;
+            /**
+             * No Floor
+             * @default false
+             */
+            no_floor: boolean;
+            /**
+             * Order
+             * @default rank
+             * @enum {string}
+             */
+            order: "rank" | "edges";
+            /** Principal */
+            principal?: string | null;
+            /**
+             * Profile
+             * @default
+             */
+            profile: string;
+            /** Query */
+            query: string;
+            /** Rerank */
+            rerank?: boolean | null;
+            /** Threshold */
+            threshold?: number | null;
+            /** Token Budget */
+            token_budget?: number | null;
+            /** Transforms */
+            transforms?: string[] | null;
+        };
         /** KbCreate */
         KbCreate: {
             /** Backing */
@@ -15037,6 +15235,66 @@ export interface components {
             /** Version */
             version: number | null;
         };
+        /** SplitPieceOut */
+        SplitPieceOut: {
+            /** Headings Path */
+            headings_path?: string[];
+            /** Ord */
+            ord: number;
+            /** Page */
+            page?: number | null;
+            /** Text */
+            text: string;
+            /** Tokens */
+            tokens: number;
+        };
+        /**
+         * SplitPreviewIn
+         * @description 4.4: what to split, and how. A document of the KB whose original is
+         *     kept (an upload), or a sample sent with the request. Settings left out are
+         *     the KB's own, so an untouched preview shows what the next ingest does.
+         */
+        SplitPreviewIn: {
+            /** Chunk Overlap Pct */
+            chunk_overlap_pct?: number | null;
+            /** Chunk Strategy */
+            chunk_strategy?: string | null;
+            /** Chunk Target Tokens */
+            chunk_target_tokens?: number | null;
+            /** Content Base64 */
+            content_base64?: string | null;
+            /** Document Id */
+            document_id?: string | null;
+            /**
+             * Filename
+             * @default
+             */
+            filename: string;
+            /**
+             * Mime Type
+             * @default text/plain
+             */
+            mime_type: string;
+            /** Text */
+            text?: string | null;
+        };
+        /** SplitPreviewOut */
+        SplitPreviewOut: {
+            /** Overlap Pct */
+            overlap_pct: number;
+            /** Pieces */
+            pieces: components["schemas"]["SplitPieceOut"][];
+            /** Strategy */
+            strategy: string;
+            /** Target Tokens */
+            target_tokens: number;
+            /** Total Pieces */
+            total_pieces: number;
+            /** Total Tokens */
+            total_tokens: number;
+            /** Warnings */
+            warnings?: string[];
+        };
         /** StageRef */
         StageRef: {
             /** Name */
@@ -16337,43 +16595,72 @@ export interface components {
             /** Run Id */
             run_id?: string | null;
         };
-        /**
-         * TestRunIn
-         * @description A test run of the draft (overview §5a). **Dry run by default**: every
-         *     side-effecting step — an upload, a post, an HTTP write, a cloud render —
-         *     builds its request and skips the call unless it is named in
-         *     `allow_side_effects`. So a test on production can never post publicly or
-         *     spend on a render by accident.
-         */
-        TestRunIn: {
-            /** Allow Side Effects */
-            allow_side_effects?: string[];
-            /** Case Id */
-            case_id?: string | null;
-            /**
-             * Dry Run
-             * @default true
-             */
-            dry_run: boolean;
-            /** Input */
-            input?: {
-                [key: string]: unknown;
-            } | null;
-            /** Source Run Id */
-            source_run_id?: string | null;
-            /** Stop After */
-            stop_after?: string | null;
+        /** TestQuestionIn */
+        TestQuestionIn: {
+            /** Expected Document Id */
+            expected_document_id?: string | null;
+            /** Question */
+            question: string;
         };
-        /** TestRunOut */
-        TestRunOut: {
-            /** Plan */
-            plan: {
-                [key: string]: unknown;
-            }[];
-            /** Run Id */
-            run_id: string;
-            /** Status */
-            status: string;
+        /** TestQuestionOut */
+        TestQuestionOut: {
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Expected Document Id */
+            expected_document_id: string | null;
+            /** Expected Document Title */
+            expected_document_title: string;
+            /** Id */
+            id: string;
+            /** Question */
+            question: string;
+        };
+        /** TestQuestionPage */
+        TestQuestionPage: {
+            /** Items */
+            items: components["schemas"]["TestQuestionOut"][];
+        };
+        /** TestResultOut */
+        TestResultOut: {
+            /** Question Id */
+            question_id: string;
+            /** Rank */
+            rank: number | null;
+        };
+        /**
+         * TestRunConfig
+         * @description One configuration to run the set with: a label, and whichever search
+         *     settings it changes. Anything left out is the knowledge base's own.
+         */
+        TestRunConfig: {
+            /** Alpha */
+            alpha?: number | null;
+            /** K */
+            k?: number | null;
+            /**
+             * Label
+             * @default As configured
+             */
+            label: string;
+            /** Mode */
+            mode?: string | null;
+            /**
+             * No Floor
+             * @default false
+             */
+            no_floor: boolean;
+            /** Rerank */
+            rerank?: boolean | null;
+            /** Threshold */
+            threshold?: number | null;
+        };
+        /** TestRunPage */
+        TestRunPage: {
+            /** Runs */
+            runs: components["schemas"]["tamtree_server__knowledge_api__TestRunOut"][];
         };
         /**
          * TestTraceResult
@@ -17314,6 +17601,26 @@ export interface components {
             /** Ok */
             ok: boolean;
         };
+        /** TestRunIn */
+        tamtree_server__knowledge_api__TestRunIn: {
+            /** Configs */
+            configs?: components["schemas"]["TestRunConfig"][];
+        };
+        /** TestRunOut */
+        tamtree_server__knowledge_api__TestRunOut: {
+            /** Hit Rate */
+            hit_rate: number | null;
+            /** K */
+            k: number;
+            /** Label */
+            label: string;
+            /** Recall At K */
+            recall_at_k: number | null;
+            /** Results */
+            results: components["schemas"]["TestResultOut"][];
+            /** Scored */
+            scored: number;
+        };
         /** SkillImportOut */
         tamtree_server__skills_api__SkillImportOut: {
             /** Created */
@@ -17407,6 +17714,44 @@ export interface components {
         tamtree_server__v1_authoring__SkillPage: {
             /** Items */
             items: components["schemas"]["tamtree_server__v1_authoring__SkillOut"][];
+        };
+        /**
+         * TestRunIn
+         * @description A test run of the draft (overview §5a). **Dry run by default**: every
+         *     side-effecting step — an upload, a post, an HTTP write, a cloud render —
+         *     builds its request and skips the call unless it is named in
+         *     `allow_side_effects`. So a test on production can never post publicly or
+         *     spend on a render by accident.
+         */
+        tamtree_server__v1_authoring__TestRunIn: {
+            /** Allow Side Effects */
+            allow_side_effects?: string[];
+            /** Case Id */
+            case_id?: string | null;
+            /**
+             * Dry Run
+             * @default true
+             */
+            dry_run: boolean;
+            /** Input */
+            input?: {
+                [key: string]: unknown;
+            } | null;
+            /** Source Run Id */
+            source_run_id?: string | null;
+            /** Stop After */
+            stop_after?: string | null;
+        };
+        /** TestRunOut */
+        tamtree_server__v1_authoring__TestRunOut: {
+            /** Plan */
+            plan: {
+                [key: string]: unknown;
+            }[];
+            /** Run Id */
+            run_id: string;
+            /** Status */
+            status: string;
         };
     };
     responses: never;
@@ -23967,6 +24312,41 @@ export interface operations {
             };
         };
     };
+    answer_kb_api_knowledge_bases__kb_id__answer_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                kb_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["KbAnswerRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KbAnswerOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_documents_api_knowledge_bases__kb_id__documents_get: {
         parameters: {
             query?: {
@@ -24619,6 +24999,41 @@ export interface operations {
             };
         };
     };
+    split_preview_api_knowledge_bases__kb_id__split_preview_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                kb_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SplitPreviewIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SplitPreviewOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     sync_kb_api_knowledge_bases__kb_id__sync_post: {
         parameters: {
             query?: never;
@@ -24638,6 +25053,137 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["DocumentPage"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_test_questions_api_knowledge_bases__kb_id__test_questions_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                kb_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TestQuestionPage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    add_test_question_api_knowledge_bases__kb_id__test_questions_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                kb_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TestQuestionIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TestQuestionOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    run_test_questions_api_knowledge_bases__kb_id__test_questions_run_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                kb_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["tamtree_server__knowledge_api__TestRunIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TestRunPage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_test_question_api_knowledge_bases__kb_id__test_questions__question_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                kb_id: string;
+                question_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

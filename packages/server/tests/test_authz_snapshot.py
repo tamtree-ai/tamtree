@@ -60,6 +60,19 @@ ADDED_AFTER_BASELINE: dict[str, list[str]] = {
     # Knowledge indexing 4.3: the document drawer and its passages.
     "GET /api/knowledge-bases/{kb_id}/documents/{document_id}": list(FIXED_ROLES),
     "GET /api/knowledge-bases/{kb_id}/documents/{document_id}/chunks": list(FIXED_ROLES),
+    # Knowledge indexing 4.4: the splitting preview, an editor's.
+    "POST /api/knowledge-bases/{kb_id}/split-preview": ["editor", "admin", "owner"],
+    # Knowledge indexing 4.6: the answer preview, an editor's (it spends tokens).
+    "POST /api/knowledge-bases/{kb_id}/answer": ["editor", "admin", "owner"],
+    # Knowledge indexing 4.7: saved test questions.
+    "GET /api/knowledge-bases/{kb_id}/test-questions": list(FIXED_ROLES),
+    "POST /api/knowledge-bases/{kb_id}/test-questions": ["editor", "admin", "owner"],
+    "DELETE /api/knowledge-bases/{kb_id}/test-questions/{question_id}": [
+        "editor",
+        "admin",
+        "owner",
+    ],
+    "POST /api/knowledge-bases/{kb_id}/test-questions/run": ["editor", "admin", "owner"],
     # Knowledge indexing 3.4: the Vector stores page's pending drops.
     "GET /api/vector-store-connections/pending-drops": list(FIXED_ROLES),
     "DELETE /api/vector-store-connections/pending-drops/{drop_id}": ["editor", "admin", "owner"],

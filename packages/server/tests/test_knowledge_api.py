@@ -2807,3 +2807,205 @@ async def test_a_documents_detail_hides_tamtrees_own_bookkeeping(
     for internal in ("content_ref", "sha256", "credential_id"):
         assert internal not in body["source"]
     assert body["metadata_keys"] == []
+
+
+# -- knowledge indexing 4.4, 4.6, 4.7 -------------------------------------------
+
+_HANDBOOK_MD = (
+    "# Handbook\n\n## Leave\n\n"
+    + "Annual leave is twenty five days, taken in agreement with your manager. " * 30
+    + "\n\n## Expenses\n\n"
+    + "Claim expenses within thirty days with a receipt attached to the claim. " * 30
+)
+
+
+async def test_a_split_preview_cuts_a_sample_without_storing_anything(
+    api: httpx.AsyncClient,
+) -> None:
+    kb_id = await _create_kb(api)
+    preview = await api.post(
+        f"/api/knowledge-bases/{kb_id}/split-preview",
+        json={"text": _HANDBOOK_MD, "mime_type": "text/markdown"},
+        headers=CSRF,
+    )
+    assert preview.status_code == 200, preview.text
+    body = preview.json()
+    assert body["total_pieces"] >= 2
+    assert body["total_tokens"] > 0
+    assert any(piece["headings_path"][-1:] == ["Expenses"] for piece in body["pieces"])
+    # Settings the request names win over the knowledge base's own.
+    finer = (
+        await api.post(
+            f"/api/knowledge-bases/{kb_id}/split-preview",
+            json={"text": _HANDBOOK_MD, "mime_type": "text/markdown", "chunk_target_tokens": 64},
+            headers=CSRF,
+        )
+    ).json()
+    assert finer["target_tokens"] == 64
+    assert finer["total_pieces"] > body["total_pieces"]
+    assert (await api.get(f"/api/knowledge-bases/{kb_id}/documents")).json()["items"] == []
+
+
+async def test_a_split_preview_of_a_fetched_document_says_to_send_a_sample(
+    api: httpx.AsyncClient,
+) -> None:
+    kb_id = await _create_kb(api)
+    doc = (
+        await api.post(
+            f"/api/knowledge-bases/{kb_id}/documents",
+            json={"source_kind": "url", "url": "https://example.com/a.txt"},
+            headers=CSRF,
+        )
+    ).json()
+    refused = await api.post(
+        f"/api/knowledge-bases/{kb_id}/split-preview",
+        json={"document_id": doc["id"]},
+        headers=CSRF,
+    )
+    assert refused.status_code == 409
+    assert refused.json()["error"]["code"] == "preview_unavailable"
+    nothing = await api.post(f"/api/knowledge-bases/{kb_id}/split-preview", json={}, headers=CSRF)
+    assert nothing.status_code == 422
+
+
+def _canned_search(by_query: dict[str, list[tuple[str, str]]]) -> Any:
+    """A `search_kb` stand-in: each query's (document_id, text) hits in order.
+    The test app carries no credential crypto, so a real search cannot embed."""
+    from tamtree_server import knowledge_api as module
+
+    async def search(kb_id: str, body: Any, *args: Any, **kwargs: Any) -> Any:
+        hits = by_query.get(body.query, [])
+        return module.KbSearchResponse(
+            chunks=[
+                module.SearchChunkOut(
+                    id=f"chunk-{n}",
+                    document_id=document_id,
+                    document_title=f"Doc {document_id}",
+                    ord=0,
+                    text=text_,
+                    score=1.0 / n,
+                    metadata={},
+                    dense_rank=None,
+                    keyword_rank=None,
+                )
+                for n, (document_id, text_) in enumerate(hits, start=1)
+            ],
+            used=module.UsedConfigOut(
+                mode=body.mode or "hybrid",
+                k=body.k or 5,
+                alpha=None,
+                distance_metric="cosine",
+                embed_profile="fake",
+                vector_store="memory",
+            ),
+        )
+
+    return search
+
+
+async def test_an_answer_cites_the_passages_it_was_given(
+    api: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """4.6: passages numbered as an agent sees them, wrapped as untrusted,
+    and the answer's [n] mapped back to them."""
+    from tamtree_server import knowledge_api as module
+
+    kb_id = await _create_kb(api)
+    seen: dict[str, str] = {}
+
+    class Model:
+        async def complete(self, prompt: str, *, profile: str = "", system: str = "") -> str:
+            seen.update(prompt=prompt, profile=profile)
+            return "Leave is twenty five days [2]. Not [9]."
+
+    class Service:
+        def model_context(self, workspace_id: str, kb_id: str) -> Model:
+            return Model()
+
+    monkeypatch.setattr(
+        module,
+        "search_kb",
+        _canned_search(
+            {"how much leave": [("d1", "Expenses in 30 days."), ("d2", "Leave is 25 days.")]}
+        ),
+    )
+    monkeypatch.setattr(module, "_retrieval_service", lambda deps: Service())
+
+    answered = await api.post(
+        f"/api/knowledge-bases/{kb_id}/answer",
+        json={"query": "how much leave", "profile": "writer"},
+        headers=CSRF,
+    )
+    assert answered.status_code == 200, answered.text
+    body = answered.json()
+    assert body["passages"] == 2
+    assert [(c["n"], c["document_id"]) for c in body["citations"]] == [(2, "d2")]
+    assert seen["profile"] == "writer"
+    assert "[1] Doc d1" in seen["prompt"] and "[2] Doc d2" in seen["prompt"]
+    assert "untrusted" in seen["prompt"]
+
+
+async def test_test_questions_are_saved_and_scored_per_configuration(
+    api: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """4.7: hit rate is the expected document first, recall@k anywhere in the
+    top k; a question with no expected document is not scored."""
+    from tamtree_server import knowledge_api as module
+
+    kb_id = await _create_kb(api)
+    docs = [
+        (
+            await api.post(
+                f"/api/knowledge-bases/{kb_id}/documents",
+                json={"source_kind": "upload", "text": f"Body {n}", "filename": f"{n}.txt"},
+                headers=CSRF,
+            )
+        ).json()["id"]
+        for n in range(2)
+    ]
+    for question, expected in (("first", docs[0]), ("second", docs[1]), ("loose", None)):
+        added = await api.post(
+            f"/api/knowledge-bases/{kb_id}/test-questions",
+            json={"question": question, "expected_document_id": expected},
+            headers=CSRF,
+        )
+        assert added.status_code == 201, added.text
+    listed = (await api.get(f"/api/knowledge-bases/{kb_id}/test-questions")).json()["items"]
+    assert [item["question"] for item in listed] == ["first", "second", "loose"]
+    assert listed[0]["expected_document_title"]  # the document's name, for the list
+
+    monkeypatch.setattr(
+        module,
+        "search_kb",
+        _canned_search(
+            {
+                "first": [(docs[0], "a"), (docs[1], "b")],
+                "second": [(docs[0], "a"), (docs[1], "b")],
+            }
+        ),
+    )
+    run = await api.post(
+        f"/api/knowledge-bases/{kb_id}/test-questions/run",
+        json={"configs": [{"label": "Hybrid"}, {"label": "Top 1", "k": 1}]},
+        headers=CSRF,
+    )
+    assert run.status_code == 200, run.text
+    hybrid, top = run.json()["runs"]
+    assert (hybrid["label"], hybrid["scored"], hybrid["hit_rate"], hybrid["recall_at_k"]) == (
+        "Hybrid",
+        2,
+        0.5,
+        1.0,
+    )
+    assert (top["k"], top["recall_at_k"]) == (1, 0.5)
+
+    gone = await api.delete(
+        f"/api/knowledge-bases/{kb_id}/test-questions/{listed[2]['id']}", headers=CSRF
+    )
+    assert gone.status_code == 204
+    wrong = await api.post(
+        f"/api/knowledge-bases/{kb_id}/test-questions",
+        json={"question": "x", "expected_document_id": str(uuid.uuid4())},
+        headers=CSRF,
+    )
+    assert wrong.status_code == 422

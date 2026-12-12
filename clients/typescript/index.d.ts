@@ -1969,6 +1969,19 @@ export interface components {
             /** Version */
             version: number;
         };
+        /** AnswerCitationOut */
+        AnswerCitationOut: {
+            /** Chunk Id */
+            chunk_id: string;
+            /** Document Id */
+            document_id: string;
+            /** Document Title */
+            document_title: string;
+            /** N */
+            n: number;
+            /** Text */
+            text: string;
+        };
         /** AppIn */
         AppIn: {
             /** Description */
@@ -6211,6 +6224,81 @@ export interface components {
             /** Profile Name */
             profile_name: string | null;
         };
+        /** KbAnswerOut */
+        KbAnswerOut: {
+            /** Answer */
+            answer: string;
+            /** Citations */
+            citations: components["schemas"]["AnswerCitationOut"][];
+            /** Passages */
+            passages: number;
+            search: components["schemas"]["KbSearchResponse"];
+        };
+        /**
+         * KbAnswerRequest
+         * @description 4.6: a search, then an answer written from what it found.
+         */
+        KbAnswerRequest: {
+            /** Alpha */
+            alpha?: number | null;
+            /** Also Search */
+            also_search?: string[];
+            /** Budget Profile */
+            budget_profile?: string | null;
+            /**
+             * Explain
+             * @default false
+             */
+            explain: boolean;
+            /** Filters */
+            filters?: {
+                [key: string]: string | number | boolean;
+            } | null;
+            /**
+             * Filters Mode
+             * @default merge
+             * @enum {string}
+             */
+            filters_mode: "merge" | "replace";
+            /** Full Context */
+            full_context?: boolean | null;
+            /** K */
+            k?: number | null;
+            /** Max Rounds */
+            max_rounds?: number | null;
+            /** Mode */
+            mode?: string | null;
+            /** Neighbor Radius */
+            neighbor_radius?: number | null;
+            /**
+             * No Floor
+             * @default false
+             */
+            no_floor: boolean;
+            /**
+             * Order
+             * @default rank
+             * @enum {string}
+             */
+            order: "rank" | "edges";
+            /** Principal */
+            principal?: string | null;
+            /**
+             * Profile
+             * @default
+             */
+            profile: string;
+            /** Query */
+            query: string;
+            /** Rerank */
+            rerank?: boolean | null;
+            /** Threshold */
+            threshold?: number | null;
+            /** Token Budget */
+            token_budget?: number | null;
+            /** Transforms */
+            transforms?: string[] | null;
+        };
         /** KbCreate */
         KbCreate: {
             /** Backing */
@@ -9887,6 +9975,66 @@ export interface components {
             /** Version */
             version: number | null;
         };
+        /** SplitPieceOut */
+        SplitPieceOut: {
+            /** Headings Path */
+            headings_path?: string[];
+            /** Ord */
+            ord: number;
+            /** Page */
+            page?: number | null;
+            /** Text */
+            text: string;
+            /** Tokens */
+            tokens: number;
+        };
+        /**
+         * SplitPreviewIn
+         * @description 4.4: what to split, and how. A document of the KB whose original is
+         *     kept (an upload), or a sample sent with the request. Settings left out are
+         *     the KB's own, so an untouched preview shows what the next ingest does.
+         */
+        SplitPreviewIn: {
+            /** Chunk Overlap Pct */
+            chunk_overlap_pct?: number | null;
+            /** Chunk Strategy */
+            chunk_strategy?: string | null;
+            /** Chunk Target Tokens */
+            chunk_target_tokens?: number | null;
+            /** Content Base64 */
+            content_base64?: string | null;
+            /** Document Id */
+            document_id?: string | null;
+            /**
+             * Filename
+             * @default
+             */
+            filename: string;
+            /**
+             * Mime Type
+             * @default text/plain
+             */
+            mime_type: string;
+            /** Text */
+            text?: string | null;
+        };
+        /** SplitPreviewOut */
+        SplitPreviewOut: {
+            /** Overlap Pct */
+            overlap_pct: number;
+            /** Pieces */
+            pieces: components["schemas"]["SplitPieceOut"][];
+            /** Strategy */
+            strategy: string;
+            /** Target Tokens */
+            target_tokens: number;
+            /** Total Pieces */
+            total_pieces: number;
+            /** Total Tokens */
+            total_tokens: number;
+            /** Warnings */
+            warnings?: string[];
+        };
         /** StageRef */
         StageRef: {
             /** Name */
@@ -11187,43 +11335,72 @@ export interface components {
             /** Run Id */
             run_id?: string | null;
         };
-        /**
-         * TestRunIn
-         * @description A test run of the draft (overview §5a). **Dry run by default**: every
-         *     side-effecting step — an upload, a post, an HTTP write, a cloud render —
-         *     builds its request and skips the call unless it is named in
-         *     `allow_side_effects`. So a test on production can never post publicly or
-         *     spend on a render by accident.
-         */
-        TestRunIn: {
-            /** Allow Side Effects */
-            allow_side_effects?: string[];
-            /** Case Id */
-            case_id?: string | null;
-            /**
-             * Dry Run
-             * @default true
-             */
-            dry_run: boolean;
-            /** Input */
-            input?: {
-                [key: string]: unknown;
-            } | null;
-            /** Source Run Id */
-            source_run_id?: string | null;
-            /** Stop After */
-            stop_after?: string | null;
+        /** TestQuestionIn */
+        TestQuestionIn: {
+            /** Expected Document Id */
+            expected_document_id?: string | null;
+            /** Question */
+            question: string;
         };
-        /** TestRunOut */
-        TestRunOut: {
-            /** Plan */
-            plan: {
-                [key: string]: unknown;
-            }[];
-            /** Run Id */
-            run_id: string;
-            /** Status */
-            status: string;
+        /** TestQuestionOut */
+        TestQuestionOut: {
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Expected Document Id */
+            expected_document_id: string | null;
+            /** Expected Document Title */
+            expected_document_title: string;
+            /** Id */
+            id: string;
+            /** Question */
+            question: string;
+        };
+        /** TestQuestionPage */
+        TestQuestionPage: {
+            /** Items */
+            items: components["schemas"]["TestQuestionOut"][];
+        };
+        /** TestResultOut */
+        TestResultOut: {
+            /** Question Id */
+            question_id: string;
+            /** Rank */
+            rank: number | null;
+        };
+        /**
+         * TestRunConfig
+         * @description One configuration to run the set with: a label, and whichever search
+         *     settings it changes. Anything left out is the knowledge base's own.
+         */
+        TestRunConfig: {
+            /** Alpha */
+            alpha?: number | null;
+            /** K */
+            k?: number | null;
+            /**
+             * Label
+             * @default As configured
+             */
+            label: string;
+            /** Mode */
+            mode?: string | null;
+            /**
+             * No Floor
+             * @default false
+             */
+            no_floor: boolean;
+            /** Rerank */
+            rerank?: boolean | null;
+            /** Threshold */
+            threshold?: number | null;
+        };
+        /** TestRunPage */
+        TestRunPage: {
+            /** Runs */
+            runs: components["schemas"]["tamtree_server__knowledge_api__TestRunOut"][];
         };
         /**
          * TestTraceResult
@@ -12164,6 +12341,26 @@ export interface components {
             /** Ok */
             ok: boolean;
         };
+        /** TestRunIn */
+        tamtree_server__knowledge_api__TestRunIn: {
+            /** Configs */
+            configs?: components["schemas"]["TestRunConfig"][];
+        };
+        /** TestRunOut */
+        tamtree_server__knowledge_api__TestRunOut: {
+            /** Hit Rate */
+            hit_rate: number | null;
+            /** K */
+            k: number;
+            /** Label */
+            label: string;
+            /** Recall At K */
+            recall_at_k: number | null;
+            /** Results */
+            results: components["schemas"]["TestResultOut"][];
+            /** Scored */
+            scored: number;
+        };
         /** SkillImportOut */
         tamtree_server__skills_api__SkillImportOut: {
             /** Created */
@@ -12257,6 +12454,44 @@ export interface components {
         tamtree_server__v1_authoring__SkillPage: {
             /** Items */
             items: components["schemas"]["tamtree_server__v1_authoring__SkillOut"][];
+        };
+        /**
+         * TestRunIn
+         * @description A test run of the draft (overview §5a). **Dry run by default**: every
+         *     side-effecting step — an upload, a post, an HTTP write, a cloud render —
+         *     builds its request and skips the call unless it is named in
+         *     `allow_side_effects`. So a test on production can never post publicly or
+         *     spend on a render by accident.
+         */
+        tamtree_server__v1_authoring__TestRunIn: {
+            /** Allow Side Effects */
+            allow_side_effects?: string[];
+            /** Case Id */
+            case_id?: string | null;
+            /**
+             * Dry Run
+             * @default true
+             */
+            dry_run: boolean;
+            /** Input */
+            input?: {
+                [key: string]: unknown;
+            } | null;
+            /** Source Run Id */
+            source_run_id?: string | null;
+            /** Stop After */
+            stop_after?: string | null;
+        };
+        /** TestRunOut */
+        tamtree_server__v1_authoring__TestRunOut: {
+            /** Plan */
+            plan: {
+                [key: string]: unknown;
+            }[];
+            /** Run Id */
+            run_id: string;
+            /** Status */
+            status: string;
         };
     };
     responses: never;
@@ -13434,7 +13669,7 @@ export interface operations {
         };
         requestBody?: {
             content: {
-                "application/json": components["schemas"]["TestRunIn"] | null;
+                "application/json": components["schemas"]["tamtree_server__v1_authoring__TestRunIn"] | null;
             };
         };
         responses: {
@@ -13444,7 +13679,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["TestRunOut"];
+                    "application/json": components["schemas"]["tamtree_server__v1_authoring__TestRunOut"];
                 };
             };
             /** @description Validation Error */

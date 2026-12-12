@@ -1,12 +1,13 @@
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Any, TypeVar, Union, cast
+from typing import TYPE_CHECKING, Any, TypeVar, Union
 
 from attrs import define as _attrs_define
+from attrs import field as _attrs_field
 
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
-    from ..models.test_run_in_input_type_0 import TestRunInInputType0
+    from ..models.test_run_config import TestRunConfig
 
 
 T = TypeVar("T", bound="TestRunIn")
@@ -14,141 +15,61 @@ T = TypeVar("T", bound="TestRunIn")
 
 @_attrs_define
 class TestRunIn:
-    """A test run of the draft (overview §5a). **Dry run by default**: every
-    side-effecting step — an upload, a post, an HTTP write, a cloud render —
-    builds its request and skips the call unless it is named in
-    `allow_side_effects`. So a test on production can never post publicly or
-    spend on a render by accident.
-
-        Attributes:
-            allow_side_effects (Union[Unset, list[str]]):
-            case_id (Union[None, Unset, str]):
-            dry_run (Union[Unset, bool]):  Default: True.
-            input_ (Union['TestRunInInputType0', None, Unset]):
-            source_run_id (Union[None, Unset, str]):
-            stop_after (Union[None, Unset, str]):
+    """
+    Attributes:
+        configs (Union[Unset, list['TestRunConfig']]):
     """
 
-    allow_side_effects: Union[Unset, list[str]] = UNSET
-    case_id: Union[None, Unset, str] = UNSET
-    dry_run: Union[Unset, bool] = True
-    input_: Union["TestRunInInputType0", None, Unset] = UNSET
-    source_run_id: Union[None, Unset, str] = UNSET
-    stop_after: Union[None, Unset, str] = UNSET
+    configs: Union[Unset, list["TestRunConfig"]] = UNSET
+    additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
-        from ..models.test_run_in_input_type_0 import TestRunInInputType0
-
-        allow_side_effects: Union[Unset, list[str]] = UNSET
-        if not isinstance(self.allow_side_effects, Unset):
-            allow_side_effects = self.allow_side_effects
-
-        case_id: Union[None, Unset, str]
-        if isinstance(self.case_id, Unset):
-            case_id = UNSET
-        else:
-            case_id = self.case_id
-
-        dry_run = self.dry_run
-
-        input_: Union[None, Unset, dict[str, Any]]
-        if isinstance(self.input_, Unset):
-            input_ = UNSET
-        elif isinstance(self.input_, TestRunInInputType0):
-            input_ = self.input_.to_dict()
-        else:
-            input_ = self.input_
-
-        source_run_id: Union[None, Unset, str]
-        if isinstance(self.source_run_id, Unset):
-            source_run_id = UNSET
-        else:
-            source_run_id = self.source_run_id
-
-        stop_after: Union[None, Unset, str]
-        if isinstance(self.stop_after, Unset):
-            stop_after = UNSET
-        else:
-            stop_after = self.stop_after
+        configs: Union[Unset, list[dict[str, Any]]] = UNSET
+        if not isinstance(self.configs, Unset):
+            configs = []
+            for configs_item_data in self.configs:
+                configs_item = configs_item_data.to_dict()
+                configs.append(configs_item)
 
         field_dict: dict[str, Any] = {}
-
+        field_dict.update(self.additional_properties)
         field_dict.update({})
-        if allow_side_effects is not UNSET:
-            field_dict["allow_side_effects"] = allow_side_effects
-        if case_id is not UNSET:
-            field_dict["case_id"] = case_id
-        if dry_run is not UNSET:
-            field_dict["dry_run"] = dry_run
-        if input_ is not UNSET:
-            field_dict["input"] = input_
-        if source_run_id is not UNSET:
-            field_dict["source_run_id"] = source_run_id
-        if stop_after is not UNSET:
-            field_dict["stop_after"] = stop_after
+        if configs is not UNSET:
+            field_dict["configs"] = configs
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
-        from ..models.test_run_in_input_type_0 import TestRunInInputType0
+        from ..models.test_run_config import TestRunConfig
 
         d = dict(src_dict)
-        allow_side_effects = cast(list[str], d.pop("allow_side_effects", UNSET))
+        configs = []
+        _configs = d.pop("configs", UNSET)
+        for configs_item_data in _configs or []:
+            configs_item = TestRunConfig.from_dict(configs_item_data)
 
-        def _parse_case_id(data: object) -> Union[None, Unset, str]:
-            if data is None:
-                return data
-            if isinstance(data, Unset):
-                return data
-            return cast(Union[None, Unset, str], data)
-
-        case_id = _parse_case_id(d.pop("case_id", UNSET))
-
-        dry_run = d.pop("dry_run", UNSET)
-
-        def _parse_input_(data: object) -> Union["TestRunInInputType0", None, Unset]:
-            if data is None:
-                return data
-            if isinstance(data, Unset):
-                return data
-            try:
-                if not isinstance(data, dict):
-                    raise TypeError()
-                input_type_0 = TestRunInInputType0.from_dict(data)
-
-                return input_type_0
-            except:  # noqa: E722
-                pass
-            return cast(Union["TestRunInInputType0", None, Unset], data)
-
-        input_ = _parse_input_(d.pop("input", UNSET))
-
-        def _parse_source_run_id(data: object) -> Union[None, Unset, str]:
-            if data is None:
-                return data
-            if isinstance(data, Unset):
-                return data
-            return cast(Union[None, Unset, str], data)
-
-        source_run_id = _parse_source_run_id(d.pop("source_run_id", UNSET))
-
-        def _parse_stop_after(data: object) -> Union[None, Unset, str]:
-            if data is None:
-                return data
-            if isinstance(data, Unset):
-                return data
-            return cast(Union[None, Unset, str], data)
-
-        stop_after = _parse_stop_after(d.pop("stop_after", UNSET))
+            configs.append(configs_item)
 
         test_run_in = cls(
-            allow_side_effects=allow_side_effects,
-            case_id=case_id,
-            dry_run=dry_run,
-            input_=input_,
-            source_run_id=source_run_id,
-            stop_after=stop_after,
+            configs=configs,
         )
 
+        test_run_in.additional_properties = d
         return test_run_in
+
+    @property
+    def additional_keys(self) -> list[str]:
+        return list(self.additional_properties.keys())
+
+    def __getitem__(self, key: str) -> Any:
+        return self.additional_properties[key]
+
+    def __setitem__(self, key: str, value: Any) -> None:
+        self.additional_properties[key] = value
+
+    def __delitem__(self, key: str) -> None:
+        del self.additional_properties[key]
+
+    def __contains__(self, key: str) -> bool:
+        return key in self.additional_properties

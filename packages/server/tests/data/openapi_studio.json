@@ -1465,6 +1465,39 @@
         "title": "AgentVersionSummary",
         "type": "object"
       },
+      "AnswerCitationOut": {
+        "properties": {
+          "chunk_id": {
+            "title": "Chunk Id",
+            "type": "string"
+          },
+          "document_id": {
+            "title": "Document Id",
+            "type": "string"
+          },
+          "document_title": {
+            "title": "Document Title",
+            "type": "string"
+          },
+          "n": {
+            "title": "N",
+            "type": "integer"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "n",
+          "chunk_id",
+          "document_id",
+          "document_title",
+          "text"
+        ],
+        "title": "AnswerCitationOut",
+        "type": "object"
+      },
       "AppIn": {
         "properties": {
           "description": {
@@ -12421,6 +12454,267 @@
         "title": "JudgeProfileOut",
         "type": "object"
       },
+      "KbAnswerOut": {
+        "properties": {
+          "answer": {
+            "title": "Answer",
+            "type": "string"
+          },
+          "citations": {
+            "items": {
+              "$ref": "#/components/schemas/AnswerCitationOut"
+            },
+            "title": "Citations",
+            "type": "array"
+          },
+          "passages": {
+            "title": "Passages",
+            "type": "integer"
+          },
+          "search": {
+            "$ref": "#/components/schemas/KbSearchResponse"
+          }
+        },
+        "required": [
+          "answer",
+          "citations",
+          "passages",
+          "search"
+        ],
+        "title": "KbAnswerOut",
+        "type": "object"
+      },
+      "KbAnswerRequest": {
+        "description": "4.6: a search, then an answer written from what it found.",
+        "properties": {
+          "alpha": {
+            "anyOf": [
+              {
+                "maximum": 1.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Alpha"
+          },
+          "also_search": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 9,
+            "title": "Also Search",
+            "type": "array"
+          },
+          "budget_profile": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Budget Profile"
+          },
+          "explain": {
+            "default": false,
+            "title": "Explain",
+            "type": "boolean"
+          },
+          "filters": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "boolean"
+                    }
+                  ]
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Filters"
+          },
+          "filters_mode": {
+            "default": "merge",
+            "enum": [
+              "merge",
+              "replace"
+            ],
+            "title": "Filters Mode",
+            "type": "string"
+          },
+          "full_context": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Full Context"
+          },
+          "k": {
+            "anyOf": [
+              {
+                "maximum": 50.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "K"
+          },
+          "max_rounds": {
+            "anyOf": [
+              {
+                "maximum": 5.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Rounds"
+          },
+          "mode": {
+            "anyOf": [
+              {
+                "pattern": "^(hybrid|dense|keyword)$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mode"
+          },
+          "neighbor_radius": {
+            "anyOf": [
+              {
+                "maximum": 2.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Neighbor Radius"
+          },
+          "no_floor": {
+            "default": false,
+            "title": "No Floor",
+            "type": "boolean"
+          },
+          "order": {
+            "default": "rank",
+            "enum": [
+              "rank",
+              "edges"
+            ],
+            "title": "Order",
+            "type": "string"
+          },
+          "principal": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Principal"
+          },
+          "profile": {
+            "default": "",
+            "maxLength": 200,
+            "title": "Profile",
+            "type": "string"
+          },
+          "query": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Query",
+            "type": "string"
+          },
+          "rerank": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rerank"
+          },
+          "threshold": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Threshold"
+          },
+          "token_budget": {
+            "anyOf": [
+              {
+                "maximum": 2000000.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Token Budget"
+          },
+          "transforms": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 5,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Transforms"
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "title": "KbAnswerRequest",
+        "type": "object"
+      },
       "KbCreate": {
         "properties": {
           "backing": {
@@ -21620,6 +21914,185 @@
         "title": "SourceOut",
         "type": "object"
       },
+      "SplitPieceOut": {
+        "properties": {
+          "headings_path": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Headings Path",
+            "type": "array"
+          },
+          "ord": {
+            "title": "Ord",
+            "type": "integer"
+          },
+          "page": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "tokens": {
+            "title": "Tokens",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "ord",
+          "text",
+          "tokens"
+        ],
+        "title": "SplitPieceOut",
+        "type": "object"
+      },
+      "SplitPreviewIn": {
+        "description": "4.4: what to split, and how. A document of the KB whose original is\nkept (an upload), or a sample sent with the request. Settings left out are\nthe KB's own, so an untouched preview shows what the next ingest does.",
+        "properties": {
+          "chunk_overlap_pct": {
+            "anyOf": [
+              {
+                "maximum": 50.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chunk Overlap Pct"
+          },
+          "chunk_strategy": {
+            "anyOf": [
+              {
+                "pattern": "^(auto|heading|fixed|whole)$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chunk Strategy"
+          },
+          "chunk_target_tokens": {
+            "anyOf": [
+              {
+                "maximum": 4000.0,
+                "minimum": 64.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chunk Target Tokens"
+          },
+          "content_base64": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content Base64"
+          },
+          "document_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Document Id"
+          },
+          "filename": {
+            "default": "",
+            "maxLength": 500,
+            "title": "Filename",
+            "type": "string"
+          },
+          "mime_type": {
+            "default": "text/plain",
+            "maxLength": 200,
+            "title": "Mime Type",
+            "type": "string"
+          },
+          "text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Text"
+          }
+        },
+        "title": "SplitPreviewIn",
+        "type": "object"
+      },
+      "SplitPreviewOut": {
+        "properties": {
+          "overlap_pct": {
+            "title": "Overlap Pct",
+            "type": "integer"
+          },
+          "pieces": {
+            "items": {
+              "$ref": "#/components/schemas/SplitPieceOut"
+            },
+            "title": "Pieces",
+            "type": "array"
+          },
+          "strategy": {
+            "title": "Strategy",
+            "type": "string"
+          },
+          "target_tokens": {
+            "title": "Target Tokens",
+            "type": "integer"
+          },
+          "total_pieces": {
+            "title": "Total Pieces",
+            "type": "integer"
+          },
+          "total_tokens": {
+            "title": "Total Tokens",
+            "type": "integer"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "pieces",
+          "total_pieces",
+          "total_tokens",
+          "strategy",
+          "target_tokens",
+          "overlap_pct"
+        ],
+        "title": "SplitPreviewOut",
+        "type": "object"
+      },
       "StageRef": {
         "properties": {
           "name": {
@@ -24910,18 +25383,9 @@
         "title": "TestDataSource",
         "type": "object"
       },
-      "TestRunIn": {
-        "additionalProperties": false,
-        "description": "A test run of the draft (overview \u00a75a). **Dry run by default**: every\nside-effecting step \u2014 an upload, a post, an HTTP write, a cloud render \u2014\nbuilds its request and skips the call unless it is named in\n`allow_side_effects`. So a test on production can never post publicly or\nspend on a render by accident.",
+      "TestQuestionIn": {
         "properties": {
-          "allow_side_effects": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Allow Side Effects",
-            "type": "array"
-          },
-          "case_id": {
+          "expected_document_id": {
             "anyOf": [
               {
                 "type": "string"
@@ -24930,76 +25394,195 @@
                 "type": "null"
               }
             ],
-            "title": "Case Id"
+            "title": "Expected Document Id"
           },
-          "dry_run": {
-            "default": true,
-            "title": "Dry Run",
-            "type": "boolean"
-          },
-          "input": {
-            "anyOf": [
-              {
-                "additionalProperties": true,
-                "type": "object"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Input"
-          },
-          "source_run_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Source Run Id"
-          },
-          "stop_after": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Stop After"
-          }
-        },
-        "title": "TestRunIn",
-        "type": "object"
-      },
-      "TestRunOut": {
-        "properties": {
-          "plan": {
-            "items": {
-              "additionalProperties": true,
-              "type": "object"
-            },
-            "title": "Plan",
-            "type": "array"
-          },
-          "run_id": {
-            "title": "Run Id",
-            "type": "string"
-          },
-          "status": {
-            "title": "Status",
+          "question": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Question",
             "type": "string"
           }
         },
         "required": [
-          "run_id",
-          "status",
-          "plan"
+          "question"
         ],
-        "title": "TestRunOut",
+        "title": "TestQuestionIn",
+        "type": "object"
+      },
+      "TestQuestionOut": {
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "expected_document_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Document Id"
+          },
+          "expected_document_title": {
+            "title": "Expected Document Title",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "question": {
+            "title": "Question",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "question",
+          "expected_document_id",
+          "expected_document_title",
+          "created_at"
+        ],
+        "title": "TestQuestionOut",
+        "type": "object"
+      },
+      "TestQuestionPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/TestQuestionOut"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "TestQuestionPage",
+        "type": "object"
+      },
+      "TestResultOut": {
+        "properties": {
+          "question_id": {
+            "title": "Question Id",
+            "type": "string"
+          },
+          "rank": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rank"
+          }
+        },
+        "required": [
+          "question_id",
+          "rank"
+        ],
+        "title": "TestResultOut",
+        "type": "object"
+      },
+      "TestRunConfig": {
+        "description": "One configuration to run the set with: a label, and whichever search\nsettings it changes. Anything left out is the knowledge base's own.",
+        "properties": {
+          "alpha": {
+            "anyOf": [
+              {
+                "maximum": 1.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Alpha"
+          },
+          "k": {
+            "anyOf": [
+              {
+                "maximum": 50.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "K"
+          },
+          "label": {
+            "default": "As configured",
+            "maxLength": 80,
+            "title": "Label",
+            "type": "string"
+          },
+          "mode": {
+            "anyOf": [
+              {
+                "pattern": "^(hybrid|dense|keyword)$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mode"
+          },
+          "no_floor": {
+            "default": false,
+            "title": "No Floor",
+            "type": "boolean"
+          },
+          "rerank": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rerank"
+          },
+          "threshold": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Threshold"
+          }
+        },
+        "title": "TestRunConfig",
+        "type": "object"
+      },
+      "TestRunPage": {
+        "properties": {
+          "runs": {
+            "items": {
+              "$ref": "#/components/schemas/tamtree_server__knowledge_api__TestRunOut"
+            },
+            "title": "Runs",
+            "type": "array"
+          }
+        },
+        "required": [
+          "runs"
+        ],
+        "title": "TestRunPage",
         "type": "object"
       },
       "TestTraceResult": {
@@ -27363,6 +27946,76 @@
         "title": "TestConnectionResult",
         "type": "object"
       },
+      "tamtree_server__knowledge_api__TestRunIn": {
+        "properties": {
+          "configs": {
+            "items": {
+              "$ref": "#/components/schemas/TestRunConfig"
+            },
+            "maxItems": 2,
+            "minItems": 1,
+            "title": "Configs",
+            "type": "array"
+          }
+        },
+        "title": "TestRunIn",
+        "type": "object"
+      },
+      "tamtree_server__knowledge_api__TestRunOut": {
+        "properties": {
+          "hit_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hit Rate"
+          },
+          "k": {
+            "title": "K",
+            "type": "integer"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "recall_at_k": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recall At K"
+          },
+          "results": {
+            "items": {
+              "$ref": "#/components/schemas/TestResultOut"
+            },
+            "title": "Results",
+            "type": "array"
+          },
+          "scored": {
+            "title": "Scored",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "label",
+          "k",
+          "scored",
+          "hit_rate",
+          "recall_at_k",
+          "results"
+        ],
+        "title": "TestRunOut",
+        "type": "object"
+      },
       "tamtree_server__skills_api__SkillImportOut": {
         "properties": {
           "created": {
@@ -27599,6 +28252,98 @@
           "items"
         ],
         "title": "SkillPage",
+        "type": "object"
+      },
+      "tamtree_server__v1_authoring__TestRunIn": {
+        "additionalProperties": false,
+        "description": "A test run of the draft (overview \u00a75a). **Dry run by default**: every\nside-effecting step \u2014 an upload, a post, an HTTP write, a cloud render \u2014\nbuilds its request and skips the call unless it is named in\n`allow_side_effects`. So a test on production can never post publicly or\nspend on a render by accident.",
+        "properties": {
+          "allow_side_effects": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Allow Side Effects",
+            "type": "array"
+          },
+          "case_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Case Id"
+          },
+          "dry_run": {
+            "default": true,
+            "title": "Dry Run",
+            "type": "boolean"
+          },
+          "input": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Input"
+          },
+          "source_run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Run Id"
+          },
+          "stop_after": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stop After"
+          }
+        },
+        "title": "TestRunIn",
+        "type": "object"
+      },
+      "tamtree_server__v1_authoring__TestRunOut": {
+        "properties": {
+          "plan": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Plan",
+            "type": "array"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "run_id",
+          "status",
+          "plan"
+        ],
+        "title": "TestRunOut",
         "type": "object"
       }
     }
@@ -37241,6 +37986,56 @@
         "summary": "Update Kb"
       }
     },
+    "/api/knowledge-bases/{kb_id}/answer": {
+      "post": {
+        "description": "4.6: what an agent would answer from this search. The same search the\nTest tab runs, its passages numbered as an agent sees them and wrapped as\nuntrusted (SEC-F2), then one completion with the chosen model, ledgered as\nthis knowledge base's query spend. Editors only: it spends model tokens.",
+        "operationId": "answer_kb_api_knowledge_bases__kb_id__answer_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "kb_id",
+            "required": true,
+            "schema": {
+              "title": "Kb Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/KbAnswerRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KbAnswerOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Answer Kb"
+      }
+    },
     "/api/knowledge-bases/{kb_id}/documents": {
       "get": {
         "description": "Newest first. R13: `limit` pages it (keyset on created_at, id).",
@@ -38196,6 +38991,56 @@
         "summary": "Search Kb"
       }
     },
+    "/api/knowledge-bases/{kb_id}/split-preview": {
+      "post": {
+        "description": "4.4: how a document would be cut into pieces \u2014 parse and split, with\nno embedding, nothing stored and nothing sent to a model \u2014 so a splitting\nchange can be seen before a rebuild applies it to everything.\n\nThe built-in parser and splitter, which is what every KB without a\npipeline plugin uses; a KB with its own says so in `warnings`. Editors\nonly, like the add-document preview.",
+        "operationId": "split_preview_api_knowledge_bases__kb_id__split_preview_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "kb_id",
+            "required": true,
+            "schema": {
+              "title": "Kb Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SplitPreviewIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SplitPreviewOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Split Preview"
+      }
+    },
     "/api/knowledge-bases/{kb_id}/sync": {
       "post": {
         "description": "P6.4: re-fetch this KB's documents now, without waiting for the sweep.\n\nTwo things make this cheap rather than a re-index in disguise, and both are\ndeliberate.\n\nIt **honours the D-K7 hash skip** \u2014 unlike `reindex`, it does not clear\n`content_hash`/`config_fingerprint`. So a KB whose sources have not changed\ncompletes without embedding anything, which is what makes the button safe to\npress repeatedly. Re-index is still the way to force the work.\n\nIt **skips documents that cannot be re-fetched** \u2014 an upload has no origin to\nre-read \u2014 using the same `kind_is_re_syncable` the sweep uses, so the button\nand the schedule can never disagree. Documents already `ingesting` are left\nalone for the reason the sweep leaves them: two concurrent ingests of one\ndocument would both rewrite its chunks.",
@@ -38234,6 +39079,184 @@
           }
         },
         "summary": "Sync Kb"
+      }
+    },
+    "/api/knowledge-bases/{kb_id}/test-questions": {
+      "get": {
+        "description": "4.7: the questions this knowledge base should keep answering.",
+        "operationId": "list_test_questions_api_knowledge_bases__kb_id__test_questions_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "kb_id",
+            "required": true,
+            "schema": {
+              "title": "Kb Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TestQuestionPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Test Questions"
+      },
+      "post": {
+        "operationId": "add_test_question_api_knowledge_bases__kb_id__test_questions_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "kb_id",
+            "required": true,
+            "schema": {
+              "title": "Kb Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TestQuestionIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TestQuestionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Add Test Question"
+      }
+    },
+    "/api/knowledge-bases/{kb_id}/test-questions/run": {
+      "post": {
+        "description": "4.7: search every saved question with one configuration, or two side\nby side, and say how often the expected document came back first (hit\nrate) and anywhere in the top k (recall@k). The same search the Test tab\nruns, so each question costs one query embedding per configuration.",
+        "operationId": "run_test_questions_api_knowledge_bases__kb_id__test_questions_run_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "kb_id",
+            "required": true,
+            "schema": {
+              "title": "Kb Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/tamtree_server__knowledge_api__TestRunIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TestRunPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Run Test Questions"
+      }
+    },
+    "/api/knowledge-bases/{kb_id}/test-questions/{question_id}": {
+      "delete": {
+        "operationId": "delete_test_question_api_knowledge_bases__kb_id__test_questions__question_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "kb_id",
+            "required": true,
+            "schema": {
+              "title": "Kb Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "question_id",
+            "required": true,
+            "schema": {
+              "title": "Question Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Test Question"
       }
     },
     "/api/mcp-servers": {

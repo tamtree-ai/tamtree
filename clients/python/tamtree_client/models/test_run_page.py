@@ -1,31 +1,60 @@
 from collections.abc import Mapping
-from typing import Any, TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar
 
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
-T = TypeVar("T", bound="TestRunInInputType0")
+if TYPE_CHECKING:
+    from ..models.test_run_out import TestRunOut
+
+
+T = TypeVar("T", bound="TestRunPage")
 
 
 @_attrs_define
-class TestRunInInputType0:
-    """ """
+class TestRunPage:
+    """
+    Attributes:
+        runs (list['TestRunOut']):
+    """
 
+    runs: list["TestRunOut"]
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
+        runs = []
+        for runs_item_data in self.runs:
+            runs_item = runs_item_data.to_dict()
+            runs.append(runs_item)
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
+        field_dict.update(
+            {
+                "runs": runs,
+            }
+        )
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
-        d = dict(src_dict)
-        test_run_in_input_type_0 = cls()
+        from ..models.test_run_out import TestRunOut
 
-        test_run_in_input_type_0.additional_properties = d
-        return test_run_in_input_type_0
+        d = dict(src_dict)
+        runs = []
+        _runs = d.pop("runs")
+        for runs_item_data in _runs:
+            runs_item = TestRunOut.from_dict(runs_item_data)
+
+            runs.append(runs_item)
+
+        test_run_page = cls(
+            runs=runs,
+        )
+
+        test_run_page.additional_properties = d
+        return test_run_page
 
     @property
     def additional_keys(self) -> list[str]:

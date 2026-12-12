@@ -29,6 +29,7 @@ from .agent_used_by_flow import AgentUsedByFlow
 from .agent_version_detail import AgentVersionDetail
 from .agent_version_page import AgentVersionPage
 from .agent_version_summary import AgentVersionSummary
+from .answer_citation_out import AnswerCitationOut
 from .app_in import AppIn
 from .app_out import AppOut
 from .app_requirement_out import AppRequirementOut
@@ -392,6 +393,11 @@ from .item import Item
 from .item_binary_type_0 import ItemBinaryType0
 from .item_json import ItemJson
 from .judge_profile_out import JudgeProfileOut
+from .kb_answer_out import KbAnswerOut
+from .kb_answer_request import KbAnswerRequest
+from .kb_answer_request_filters_mode import KbAnswerRequestFiltersMode
+from .kb_answer_request_filters_type_0 import KbAnswerRequestFiltersType0
+from .kb_answer_request_order import KbAnswerRequestOrder
 from .kb_create import KbCreate
 from .kb_create_backing_type_0 import KbCreateBackingType0
 from .kb_create_draft import KbCreateDraft
@@ -736,6 +742,9 @@ from .skill_version_page import SkillVersionPage
 from .skill_write_in import SkillWriteIn
 from .slot_need_out import SlotNeedOut
 from .source_out import SourceOut
+from .split_piece_out import SplitPieceOut
+from .split_preview_in import SplitPreviewIn
+from .split_preview_out import SplitPreviewOut
 from .stage_ref import StageRef
 from .stage_ref_params import StageRefParams
 from .stage_trace_out import StageTraceOut
@@ -836,10 +845,14 @@ from .template_page_out import TemplatePageOut
 from .test_connection_result import TestConnectionResult
 from .test_data_source import TestDataSource
 from .test_data_source_kind import TestDataSourceKind
+from .test_question_in import TestQuestionIn
+from .test_question_out import TestQuestionOut
+from .test_question_page import TestQuestionPage
+from .test_result_out import TestResultOut
+from .test_run_config import TestRunConfig
 from .test_run_in import TestRunIn
-from .test_run_in_input_type_0 import TestRunInInputType0
 from .test_run_out import TestRunOut
-from .test_run_out_plan_item import TestRunOutPlanItem
+from .test_run_page import TestRunPage
 from .test_trace_result import TestTraceResult
 from .text_block import TextBlock
 from .tool_attach_options import ToolAttachOptions
@@ -946,6 +959,7 @@ __all__ = (
     "AgentVersionDetail",
     "AgentVersionPage",
     "AgentVersionSummary",
+    "AnswerCitationOut",
     "AppIn",
     "ApplyProposal",
     "AppOut",
@@ -1307,6 +1321,11 @@ __all__ = (
     "ItemBinaryType0",
     "ItemJson",
     "JudgeProfileOut",
+    "KbAnswerOut",
+    "KbAnswerRequest",
+    "KbAnswerRequestFiltersMode",
+    "KbAnswerRequestFiltersType0",
+    "KbAnswerRequestOrder",
     "KbCreate",
     "KbCreateBackingType0",
     "KbCreateDraft",
@@ -1649,6 +1668,9 @@ __all__ = (
     "SkillWriteIn",
     "SlotNeedOut",
     "SourceOut",
+    "SplitPieceOut",
+    "SplitPreviewIn",
+    "SplitPreviewOut",
     "StageRef",
     "StageRefParams",
     "StageTraceOut",
@@ -1747,10 +1769,14 @@ __all__ = (
     "TestConnectionResult",
     "TestDataSource",
     "TestDataSourceKind",
+    "TestQuestionIn",
+    "TestQuestionOut",
+    "TestQuestionPage",
+    "TestResultOut",
+    "TestRunConfig",
     "TestRunIn",
-    "TestRunInInputType0",
     "TestRunOut",
-    "TestRunOutPlanItem",
+    "TestRunPage",
     "TestTraceResult",
     "TextBlock",
     "ToolAttachOptions",

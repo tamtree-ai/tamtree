@@ -6,11 +6,13 @@ KB config surface; documents, ingestion, and the managed `knowledge.search`
 tool live alongside the `KbIngestWorkflow`.
 """
 
+import asyncio
 import base64
 import binascii
 import hashlib
 import json
 import logging
+import re
 import time
 import uuid
 from datetime import UTC, datetime
@@ -1439,6 +1441,322 @@ async def draft_golden_set(
     return GoldenSetOut(cases=[GoldenCaseOut.model_validate(case) for case in cases])
 
 
+class KbAnswerRequest(KbSearchRequest):
+    """4.6: a search, then an answer written from what it found."""
+
+    #: The chat model profile to answer with; `""` for the workspace default.
+    profile: str = Field(default="", max_length=200)
+
+
+class AnswerCitationOut(BaseModel):
+    #: The `[n]` the answer uses: the passage's place in the numbered context,
+    #: which is how an agent is shown them.
+    n: int
+    chunk_id: str
+    document_id: str
+    document_title: str
+    text: str
+
+
+class KbAnswerOut(BaseModel):
+    answer: str
+    #: The passages the answer cites, in the order of their numbers.
+    citations: list[AnswerCitationOut]
+    #: Every passage the model was given, numbered from 1.
+    passages: int
+    search: KbSearchResponse
+
+
+_ANSWER_SYSTEM = (
+    "Answer the question using only the numbered passages. After each statement,"
+    " cite the passages it rests on as [n]. If the passages do not answer the"
+    " question, say so plainly instead of guessing."
+)
+_CITATION = re.compile(r"\[(\d+)\]")
+
+
+@knowledge_router.post("/{kb_id}/answer")
+async def answer_kb(
+    kb_id: str, body: KbAnswerRequest, ctx: WorkspaceDep, deps: DepsDep, authz: AuthzDep
+) -> KbAnswerOut:
+    """4.6: what an agent would answer from this search. The same search the
+    Test tab runs, its passages numbered as an agent sees them and wrapped as
+    untrusted (SEC-F2), then one completion with the chosen model, ledgered as
+    this knowledge base's query spend. Editors only: it spends model tokens."""
+    search = await search_kb(
+        kb_id,
+        KbSearchRequest.model_validate(body.model_dump(exclude={"profile"})),
+        ctx,
+        deps,
+        authz,
+    )
+    from tamtree_ai.prompt import wrap_untrusted
+
+    numbered = list(search.chunks)
+    if not numbered:
+        return KbAnswerOut(
+            answer="Nothing matched this question, so there is nothing to answer from.",
+            citations=[],
+            passages=0,
+            search=search,
+        )
+    context = "\n\n".join(
+        f"[{n}] {chunk.document_title or 'Untitled'}\n{chunk.text}"
+        for n, chunk in enumerate(numbered, start=1)
+    )
+    prompt = f"Question: {body.query}\n\n{wrap_untrusted(context, source='knowledge')}"
+    model = _retrieval_service(deps).model_context(ctx.workspace_id, kb_id)
+    try:
+        answer = await model.complete(prompt, profile=body.profile, system=_ANSWER_SYSTEM)
+    except RuntimeError as error:
+        raise ApiError(422, "validation_error", str(error)) from error
+    except Exception as error:  # the provider's own error, in its words
+        raise ApiError(502, "provider_error", f"The model didn't answer: {error}") from error
+    cited = sorted({int(n) for n in _CITATION.findall(answer) if 1 <= int(n) <= len(numbered)})
+    return KbAnswerOut(
+        answer=answer,
+        citations=[
+            AnswerCitationOut(
+                n=n,
+                chunk_id=numbered[n - 1].id,
+                document_id=numbered[n - 1].document_id,
+                document_title=numbered[n - 1].document_title,
+                text=numbered[n - 1].text,
+            )
+            for n in cited
+        ],
+        passages=len(numbered),
+        search=search,
+    )
+
+
+class TestQuestionIn(BaseModel):
+    question: str = Field(min_length=1, max_length=2000)
+    expected_document_id: str | None = None
+
+
+class TestQuestionOut(BaseModel):
+    id: str
+    question: str
+    expected_document_id: str | None
+    #: The expected document's name, `""` when it was deleted since.
+    expected_document_title: str
+    created_at: datetime
+
+
+class TestQuestionPage(BaseModel):
+    items: list[TestQuestionOut]
+
+
+class TestRunConfig(BaseModel):
+    """One configuration to run the set with: a label, and whichever search
+    settings it changes. Anything left out is the knowledge base's own."""
+
+    label: str = Field(default="As configured", max_length=80)
+    mode: str | None = Field(default=None, pattern="^(hybrid|dense|keyword)$")
+    k: int | None = Field(default=None, ge=MIN_K, le=MAX_K)
+    alpha: float | None = Field(default=None, ge=0, le=1)
+    rerank: bool | None = None
+    threshold: float | None = None
+    no_floor: bool = False
+
+
+class TestRunIn(BaseModel):
+    #: One configuration, or two to compare side by side.
+    configs: list[TestRunConfig] = Field(
+        default_factory=lambda: [TestRunConfig()], min_length=1, max_length=2
+    )
+
+
+class TestResultOut(BaseModel):
+    question_id: str
+    #: Where the expected document's first passage came, from 1; `None` when
+    #: it did not come back at all.
+    rank: int | None
+
+
+class TestRunOut(BaseModel):
+    label: str
+    k: int
+    #: Questions that name an expected document; the others are not scored.
+    scored: int
+    #: The expected document was the top result.
+    hit_rate: float | None
+    #: The expected document was in the top `k`.
+    recall_at_k: float | None
+    results: list[TestResultOut]
+
+
+class TestRunPage(BaseModel):
+    runs: list[TestRunOut]
+
+
+_TEST_QUESTIONS_MAX = 50
+
+_TEST_QUESTION_SELECT = (
+    "SELECT q.id, q.question, q.expected_document_id, q.created_at,"
+    " coalesce(nullif(d.title, ''), d.uri, '') AS expected_document_title"
+    " FROM kb_test_questions q LEFT JOIN kb_documents d ON d.id = q.expected_document_id"
+)
+
+
+def _test_question_out(row: Any) -> TestQuestionOut:
+    return TestQuestionOut(
+        id=str(row.id),
+        question=str(row.question),
+        expected_document_id=(
+            str(row.expected_document_id) if row.expected_document_id is not None else None
+        ),
+        expected_document_title=str(row.expected_document_title or ""),
+        created_at=row.created_at,
+    )
+
+
+@knowledge_router.get("/{kb_id}/test-questions")
+async def list_test_questions(kb_id: str, ctx: WorkspaceDep, deps: DepsDep) -> TestQuestionPage:
+    """4.7: the questions this knowledge base should keep answering."""
+    async with _tx(deps, ctx.workspace_id) as conn:
+        await _kb_exists(conn, kb_id)
+        rows = (
+            await conn.execute(
+                text(f"{_TEST_QUESTION_SELECT} WHERE q.kb_id = :kb ORDER BY q.created_at"),
+                {"kb": kb_id},
+            )
+        ).all()
+    return TestQuestionPage(items=[_test_question_out(row) for row in rows])
+
+
+@knowledge_router.post("/{kb_id}/test-questions", status_code=201)
+async def add_test_question(
+    kb_id: str, body: TestQuestionIn, ctx: WorkspaceDep, deps: DepsDep
+) -> TestQuestionOut:
+    async with _tx(deps, ctx.workspace_id) as conn:
+        await _kb_exists(conn, kb_id)
+        held = (
+            await conn.execute(
+                text("SELECT count(*) FROM kb_test_questions WHERE kb_id = :kb"), {"kb": kb_id}
+            )
+        ).scalar_one()
+        if int(held) >= _TEST_QUESTIONS_MAX:
+            raise ApiError(
+                409,
+                "conflict",
+                f"a knowledge base keeps at most {_TEST_QUESTIONS_MAX} test questions",
+            )
+        if body.expected_document_id is not None:
+            found = (
+                await conn.execute(
+                    text("SELECT 1 FROM kb_documents WHERE id = :id AND kb_id = :kb"),
+                    {"id": body.expected_document_id, "kb": kb_id},
+                )
+            ).first()
+            if found is None:
+                raise ApiError(
+                    422, "validation_error", "the expected document is not in this knowledge base"
+                )
+        created = (
+            await conn.execute(
+                text(
+                    "INSERT INTO kb_test_questions (workspace_id, kb_id, question,"
+                    " expected_document_id) VALUES (:ws, :kb, :question, :doc) RETURNING id"
+                ),
+                {
+                    "ws": ctx.workspace_id,
+                    "kb": kb_id,
+                    "question": body.question.strip(),
+                    "doc": body.expected_document_id,
+                },
+            )
+        ).scalar_one()
+        row = (
+            await conn.execute(text(f"{_TEST_QUESTION_SELECT} WHERE q.id = :id"), {"id": created})
+        ).one()
+    return _test_question_out(row)
+
+
+@knowledge_router.delete(
+    "/{kb_id}/test-questions/{question_id}", status_code=204, response_class=Response
+)
+async def delete_test_question(
+    kb_id: str, question_id: str, ctx: WorkspaceDep, deps: DepsDep
+) -> Response:
+    async with _tx(deps, ctx.workspace_id) as conn:
+        gone = (
+            await conn.execute(
+                text("DELETE FROM kb_test_questions WHERE id = :id AND kb_id = :kb RETURNING id"),
+                {"id": question_id, "kb": kb_id},
+            )
+        ).first()
+    if gone is None:
+        raise ApiError(404, "not_found", f"test question {question_id} not found")
+    return Response(status_code=204)
+
+
+@knowledge_router.post("/{kb_id}/test-questions/run")
+async def run_test_questions(
+    kb_id: str, body: TestRunIn, ctx: WorkspaceDep, deps: DepsDep, authz: AuthzDep
+) -> TestRunPage:
+    """4.7: search every saved question with one configuration, or two side
+    by side, and say how often the expected document came back first (hit
+    rate) and anywhere in the top k (recall@k). The same search the Test tab
+    runs, so each question costs one query embedding per configuration."""
+    async with _tx(deps, ctx.workspace_id) as conn:
+        await _kb_exists(conn, kb_id)
+        questions = (
+            await conn.execute(
+                text(f"{_TEST_QUESTION_SELECT} WHERE q.kb_id = :kb ORDER BY q.created_at"),
+                {"kb": kb_id},
+            )
+        ).all()
+    runs: list[TestRunOut] = []
+    for config in body.configs:
+        results: list[TestResultOut] = []
+        k = config.k or MAX_K
+        for row in questions:
+            if row.expected_document_id is None:
+                continue
+            found = await search_kb(
+                kb_id,
+                KbSearchRequest(
+                    query=str(row.question),
+                    k=config.k,
+                    mode=config.mode,
+                    alpha=config.alpha,
+                    rerank=config.rerank,
+                    threshold=config.threshold,
+                    no_floor=config.no_floor,
+                ),
+                ctx,
+                deps,
+                authz,
+            )
+            k = found.used.k
+            hits = [chunk for chunk in found.chunks if not chunk.is_context]
+            rank = next(
+                (
+                    place
+                    for place, chunk in enumerate(hits, start=1)
+                    if chunk.document_id == str(row.expected_document_id)
+                ),
+                None,
+            )
+            results.append(TestResultOut(question_id=str(row.id), rank=rank))
+        scored = len(results)
+        runs.append(
+            TestRunOut(
+                label=config.label,
+                k=k,
+                scored=scored,
+                hit_rate=(sum(r.rank == 1 for r in results) / scored) if scored else None,
+                recall_at_k=(sum(r.rank is not None and r.rank <= k for r in results) / scored)
+                if scored
+                else None,
+                results=results,
+            )
+        )
+    return TestRunPage(runs=runs)
+
+
 def _retrieval_service(deps: V1Deps) -> KnowledgeRetrievalService:
     """Build the shared retrieval service from request deps.
 
@@ -2384,6 +2702,168 @@ class DocumentPreview(BaseModel):
     #: Exact when the whole file was read; scaled from the sampled fraction when
     #: it was not, which is why it is an estimate rather than a count.
     record_count_estimate: int
+
+
+class SplitPreviewIn(BaseModel):
+    """4.4: what to split, and how. A document of the KB whose original is
+    kept (an upload), or a sample sent with the request. Settings left out are
+    the KB's own, so an untouched preview shows what the next ingest does."""
+
+    document_id: str | None = None
+    text: str | None = None
+    content_base64: str | None = None
+    filename: str = Field(default="", max_length=500)
+    mime_type: str = Field(default="text/plain", max_length=200)
+    chunk_strategy: str | None = Field(default=None, pattern=_STRATEGY_PATTERN)
+    chunk_target_tokens: int | None = Field(default=None, ge=64, le=4000)
+    chunk_overlap_pct: int | None = Field(default=None, ge=0, le=50)
+
+
+class SplitPieceOut(BaseModel):
+    ord: int
+    text: str
+    tokens: int
+    headings_path: list[str] = Field(default_factory=list)
+    page: int | None = None
+
+
+class SplitPreviewOut(BaseModel):
+    #: The first `_SPLIT_PREVIEW_MAX` pieces; `total_pieces` counts them all.
+    pieces: list[SplitPieceOut]
+    total_pieces: int
+    total_tokens: int
+    strategy: str
+    target_tokens: int
+    overlap_pct: int
+    warnings: list[str] = Field(default_factory=list)
+
+
+_SPLIT_PREVIEW_MAX = 100
+
+
+@knowledge_router.post("/{kb_id}/split-preview")
+async def split_preview(
+    kb_id: str, body: SplitPreviewIn, ctx: WorkspaceDep, deps: DepsDep
+) -> SplitPreviewOut:
+    """4.4: how a document would be cut into pieces — parse and split, with
+    no embedding, nothing stored and nothing sent to a model — so a splitting
+    change can be seen before a rebuild applies it to everything.
+
+    The built-in parser and splitter, which is what every KB without a
+    pipeline plugin uses; a KB with its own says so in `warnings`. Editors
+    only, like the add-document preview."""
+    from tamtree_nodes.chunking import (
+        DocumentTooLargeError,
+        chunk_document,
+        count_tokens,
+        parse_blocks,
+    )
+
+    async with _tx(deps, ctx.workspace_id) as conn:
+        kb = (
+            await conn.execute(
+                text(
+                    "SELECT chunk_strategy, chunk_target_tokens, chunk_overlap_pct, pipeline"
+                    " FROM knowledge_bases WHERE id = :kb"
+                ),
+                {"kb": kb_id},
+            )
+        ).first()
+        if kb is None:
+            raise ApiError(404, "not_found", f"knowledge base {kb_id} not found")
+        document = None
+        if body.document_id is not None:
+            document = (
+                await conn.execute(
+                    text(
+                        "SELECT source_kind, source_config, mime_type FROM kb_documents"
+                        " WHERE id = :id AND kb_id = :kb"
+                    ),
+                    {"id": body.document_id, "kb": kb_id},
+                )
+            ).first()
+            if document is None:
+                raise ApiError(404, "not_found", f"document {body.document_id} not found")
+
+    if document is not None:
+        content_ref = _as_dict(document.source_config).get("content_ref")
+        if str(document.source_kind) != "upload" or not content_ref or deps.object_store is None:
+            raise ApiError(
+                409,
+                "preview_unavailable",
+                "Only an uploaded file can be read back for a preview. Choose a sample file"
+                " instead.",
+            )
+        try:
+            kept = await deps.object_store.get_bytes(str(content_ref))
+        except Exception as error:  # the store failed: say so, do not 500
+            raise ApiError(
+                409, "preview_unavailable", "This document's file couldn't be read."
+            ) from error
+        if kept is None:
+            raise ApiError(409, "preview_unavailable", "This document's file is no longer kept.")
+        data = kept
+        mime_type = str(document.mime_type or "text/plain")
+    elif body.text is not None or body.content_base64 is not None:
+        data = _upload_bytes(
+            DocumentCreate(source_kind="upload", text=body.text, content_base64=body.content_base64)
+        )
+        mime_type = body.mime_type
+    else:
+        raise ApiError(422, "validation_error", "choose a document or send a sample to split")
+    if len(data) > MAX_DOCUMENT_BYTES:
+        raise ApiError(413, "too_large", "That file is larger than a document may be.")
+
+    strategy = body.chunk_strategy or str(kb.chunk_strategy)
+    target = body.chunk_target_tokens or int(kb.chunk_target_tokens)
+    overlap = (
+        body.chunk_overlap_pct if body.chunk_overlap_pct is not None else int(kb.chunk_overlap_pct)
+    )
+    warnings: list[str] = []
+    pipeline = _as_dict(kb.pipeline) if kb.pipeline is not None else {}
+    if pipeline.get("parser") or pipeline.get("chunker"):
+        warnings.append(
+            "This knowledge base reads or splits documents with its own pipeline step; this"
+            " preview uses the built-in one."
+        )
+    try:
+        blocks = await asyncio.to_thread(parse_blocks, data, mime_type)
+        pieces = await asyncio.to_thread(
+            chunk_document,
+            blocks,
+            strategy=strategy,
+            target_tokens=target,
+            overlap_pct=overlap,
+            mime_type=mime_type,
+        )
+    except DocumentTooLargeError as error:
+        raise ApiError(422, "document_too_large", str(error)) from error
+    except Exception as error:  # a file the parser cannot read is the user's to fix
+        raise ApiError(
+            422, "unreadable", f"Couldn't read this file as {mime_type} ({type(error).__name__})."
+        ) from error
+    counted = [count_tokens(piece.text) for piece in pieces]
+    shown = [
+        SplitPieceOut(
+            ord=ordinal,
+            text=piece.text,
+            tokens=tokens,
+            headings_path=[str(h) for h in piece.metadata.get("headings_path") or []],
+            page=(
+                int(piece.metadata["page"]) if isinstance(piece.metadata.get("page"), int) else None
+            ),
+        )
+        for ordinal, (piece, tokens) in enumerate(zip(pieces, counted, strict=True))
+    ][:_SPLIT_PREVIEW_MAX]
+    return SplitPreviewOut(
+        pieces=shown,
+        total_pieces=len(pieces),
+        total_tokens=sum(counted),
+        strategy=strategy,
+        target_tokens=target,
+        overlap_pct=overlap,
+        warnings=warnings,
+    )
 
 
 @knowledge_router.post("/{kb_id}/documents/preview")

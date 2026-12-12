@@ -532,6 +532,20 @@ ROUTE_TABLE: dict[tuple[str, str], Rule] = {
     # P4.1: only reads, but it is the add-document flow's first step and it makes
     # the server fetch a caller-supplied URL — editor, for both reasons.
     ("POST", "/api/knowledge-bases/{kb_id}/documents/preview"): Rule("write:knowledge"),
+    # Knowledge indexing 4.4: how a document would be split, editor-only like
+    # the add-document preview (it reads a kept original, or a sample sent).
+    ("POST", "/api/knowledge-bases/{kb_id}/split-preview"): Rule("write:knowledge"),
+    # Knowledge indexing 4.6: an answer preview spends model tokens, so it is
+    # an editor's, unlike the search it runs first.
+    ("POST", "/api/knowledge-bases/{kb_id}/answer"): Rule("write:knowledge"),
+    # Knowledge indexing 4.7: saved test questions are configuration an editor
+    # writes; reading them is anyone's, running them spends embeddings.
+    ("GET", "/api/knowledge-bases/{kb_id}/test-questions"): Rule("read:workspace"),
+    ("POST", "/api/knowledge-bases/{kb_id}/test-questions"): Rule("write:knowledge"),
+    ("DELETE", "/api/knowledge-bases/{kb_id}/test-questions/{question_id}"): Rule(
+        "write:knowledge"
+    ),
+    ("POST", "/api/knowledge-bases/{kb_id}/test-questions/run"): Rule("write:knowledge"),
     ("POST", "/api/knowledge-bases/{kb_id}/documents/{document_id}/reingest"): Rule(
         "write:knowledge"
     ),

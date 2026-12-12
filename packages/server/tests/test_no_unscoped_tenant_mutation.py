@@ -55,6 +55,8 @@ KNOWN_GOOD: frozenset[tuple[str, str]] = frozenset(
         ("git_sync.py", "skills"),
         ("keys_api.py", "api_keys"),
         ("knowledge_api.py", "kb_documents"),
+        # knowledge indexing 4.7: deleting a test question, inside `_tx`.
+        ("knowledge_api.py", "kb_test_questions"),
         ("knowledge_api.py", "knowledge_bases"),
         # knowledge indexing 2.2: the generation helpers take the caller's
         # connection (`_tx`, or the writer's `set_tenant` block), and the

@@ -132,6 +132,26 @@ function stubApi(
       return json({ keys: [{ name: 'country', sample_values: ['LK', 'AU'] }] });
     if (init?.method === 'POST' && url.endsWith('/sync')) return json({ items: [] });
     if (init?.method === 'POST' && url.endsWith('/reindex')) return json({ items: docs });
+    // 2.3: the rebuild dialog's pre-flight, and starting one.
+    if (url.endsWith('/rebuild/preflight'))
+      return json({
+        documents: docs.length,
+        cannot_rebuild: docs.filter(
+          (d) =>
+            d.parent_document_id === null &&
+            ((d.source_kind === 'upload' && d.status === 'needs_reupload') ||
+              d.source_kind === 'workflow'),
+        ).length,
+        tokens: 1200,
+        cost_usd: null,
+        moving: false,
+        supported: true,
+        detail: '',
+      });
+    if (init?.method === 'POST' && /\/rebuild(\/(cancel|swap))?$/.test(url)) return json(kbs[0]);
+    // The detail read, which carries the index (2.2/2.3).
+    if ((init?.method ?? "GET") === "GET" && url.endsWith(`/api/knowledge-bases/${KB_ID}`))
+      return json(kbs[0]);
     if (init?.method === 'POST' && url.endsWith('/documents')) return json(docs[0], 201);
     if (url.includes('/documents')) return json({ items: docs });
     // P5.1's embedding picker asks for these; answering them keeps the stub
@@ -1327,62 +1347,102 @@ describe('KnowledgeDetailPage — Pipeline section (knowledge-plugins F2)', () =
     });
   });
 
-  it('confirms a re-index first, and counts what cannot be read again', async () => {
+  it('asks before a rebuild, and counts what cannot be read again (2.3)', async () => {
     const fetchMock = stubApi(
-      [kb({})],
+      [kb({ backing: 'vector_store' })],
       [
         doc({ id: 'url-doc' }),
-        // 1.5: an upload keeps its file, so only one indexed before that, whose
-        // file is gone, cannot be read again.
         doc({ id: 'gone-upload', source_kind: 'upload', uri: 'a.pdf', status: 'needs_reupload' }),
         doc({ id: 'kept-upload', source_kind: 'upload', uri: 'b.pdf', asset_id: null }),
       ],
     );
     mount();
     openMenu(await screen.findByRole('button', { name: /More actions for Handbook/ }));
-    fireEvent.click(await screen.findByRole('menuitem', { name: 'Re-index everything' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Rebuild index' }));
 
-    expect(await screen.findByText(/Re-index everything in “Handbook”\?/)).toBeTruthy();
-    expect(screen.getByText(/1 document can’t be read again/)).toBeTruthy();
+    expect(await screen.findByText(/Rebuild the index of “Handbook”\?/)).toBeTruthy();
+    const facts = await screen.findByTestId('rebuild-facts');
+    expect(facts.textContent).toContain('1 document can’t be read again');
+    expect(facts.textContent).toContain('Search keeps answering from the current index');
     const posted = () =>
       fetchMock.mock.calls.some(
-        ([u, init]) =>
-          String(u).endsWith('/reindex') && (init as RequestInit)?.method === 'POST',
+        ([u, init]) => String(u).endsWith('/rebuild') && (init as RequestInit)?.method === 'POST',
       );
     expect(posted()).toBe(false);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Re-index' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Rebuild' }));
     await waitFor(() => expect(posted()).toBe(true));
-    // The server flags the one upload with no file, and the toast says so.
-    expect(await screen.findByText('Re-indexing. 1 document needs the file again.')).toBeTruthy();
+    expect(
+      await screen.findByText('Rebuilding. Search keeps using the current index until it finishes.'),
+    ).toBeTruthy();
   });
 
-  it('says why a re-index did not start', async () => {
-    const fetchMock = stubApi([kb({})], [doc({})]);
+  it('says why a rebuild did not start', async () => {
+    const fetchMock = stubApi([kb({ backing: 'vector_store' })], [doc({})]);
     const fallback = fetchMock.getMockImplementation()!;
     fetchMock.mockImplementation((input: RequestInfo | URL, init?: RequestInit) =>
-      String(input).endsWith('/reindex')
+      String(input).endsWith('/rebuild') && init?.method === 'POST'
         ? Promise.resolve(
             new Response(
               JSON.stringify({
                 error: {
-                  code: 'store_unavailable',
-                  message: 'Could not clear this knowledge base’s vector store.',
+                  code: 'rebuild_running',
+                  message: 'This knowledge base is already being rebuilt.',
                 },
               }),
-              { status: 503, headers: { 'Content-Type': 'application/json' } },
+              { status: 409, headers: { 'Content-Type': 'application/json' } },
             ),
           )
         : fallback(input, init),
     );
     mount();
     openMenu(await screen.findByRole('button', { name: /More actions for Handbook/ }));
-    fireEvent.click(await screen.findByRole('menuitem', { name: 'Re-index everything' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Re-index' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Rebuild index' }));
+    await screen.findByTestId('rebuild-facts');
+    fireEvent.click(screen.getByRole('button', { name: 'Rebuild' }));
 
-    expect(
-      await screen.findByText('Could not clear this knowledge base’s vector store.'),
-    ).toBeTruthy();
+    expect(await screen.findByText('This knowledge base is already being rebuilt.')).toBeTruthy();
+  });
+
+  it('shows a running rebuild above the documents and can cancel it (2.3)', async () => {
+    const fetchMock = stubApi(
+      [
+        kb({
+          backing: 'vector_store',
+          index: {
+            generation: 0,
+            needs_rebuild: false,
+            pending_drops: 0,
+            rebuild: {
+              generation: 1,
+              started_at: '2026-12-07T09:00:00Z',
+              total: 3,
+              done: 1,
+              failed: 0,
+              pending: 2,
+              embed_profile: '',
+              connection_id: null,
+              metric: 'cosine',
+            },
+          },
+        }),
+      ],
+      [doc({ searchable_after_rebuild: true })],
+    );
+    mount();
+    expect(await screen.findByText('Rebuilding the index')).toBeTruthy();
+    expect(screen.getByText(/1 of 3 documents in the new index/)).toBeTruthy();
+    expect(await screen.findByText('Searchable after the rebuild')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel rebuild' }));
+    await waitFor(() =>
+      expect(
+        fetchMock.mock.calls.some(
+          ([u, init]) =>
+            String(u).endsWith('/rebuild/cancel') && (init as RequestInit)?.method === 'POST',
+        ),
+      ).toBe(true),
+    );
   });
 
   it('says the indexing worker is offline while a document waits for it', async () => {

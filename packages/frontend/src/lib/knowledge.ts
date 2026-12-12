@@ -204,6 +204,42 @@ export interface KnowledgeBase {
   status: KnowledgeBaseStatus;
   /** H2: a draft's saved wizard state (`{}` once published). */
   draft: KnowledgeDraftState;
+  /** 2.2/2.3: the index behind a vector-store KB, on the detail read only. */
+  index?: KbIndex | null;
+}
+
+/** 2.3: a rebuild in progress — the generation being built, and how far. */
+export interface KbRebuild {
+  generation: number;
+  started_at: string;
+  total: number;
+  done: number;
+  /** Will not get there without someone acting (a failed ingest, a missing file). */
+  failed: number;
+  pending: number;
+  embed_profile: string;
+  connection_id: string | null;
+  metric: string;
+}
+
+export interface KbIndex {
+  generation: number;
+  /** Saved settings that apply once a rebuild swaps. */
+  needs_rebuild: boolean;
+  rebuild: KbRebuild | null;
+  /** 2.4: collections a drop failed to remove, retried every few minutes. */
+  pending_drops: number;
+}
+
+/** 2.3: what a rebuild would do, asked before starting one. */
+export interface RebuildPreflight {
+  documents: number;
+  cannot_rebuild: number;
+  tokens: number;
+  cost_usd: number | null;
+  moving: boolean;
+  supported: boolean;
+  detail: string;
 }
 
 export type KnowledgeBaseStatus = 'draft' | 'active';
@@ -393,6 +429,8 @@ export interface KbDocument {
   asset_id?: string | null;
   /** Knowledge indexing 4.2: what the current or last ingest reported. */
   progress?: DocumentProgress;
+  /** 2.3: added during a rebuild, so searchable once it swaps. */
+  searchable_after_rebuild?: boolean;
   created_at: string;
   updated_at: string;
 }
@@ -771,6 +809,21 @@ export const deleteDocument = (kbId: string, docId: string) =>
 export const reindexKnowledgeBase = (kbId: string) =>
   api<{ items: KbDocument[] }>(`/api/knowledge-bases/${kbId}/reindex`, { method: 'POST' });
 
+/** 2.3: what a rebuild on the KB's saved settings would do. */
+export const getRebuildPreflight = (kbId: string) =>
+  api<RebuildPreflight>(`/api/knowledge-bases/${kbId}/rebuild/preflight`);
+
+/** 2.3: build a new index beside the current one, then swap. */
+export const startRebuild = (kbId: string) =>
+  api<KnowledgeBase>(`/api/knowledge-bases/${kbId}/rebuild`, { method: 'POST' });
+
+export const cancelRebuild = (kbId: string) =>
+  api<KnowledgeBase>(`/api/knowledge-bases/${kbId}/rebuild/cancel`, { method: 'POST' });
+
+/** 2.3: swap now; documents not yet rebuilt become Not searchable. */
+export const swapRebuild = (kbId: string) =>
+  api<KnowledgeBase>(`/api/knowledge-bases/${kbId}/rebuild/swap`, { method: 'POST' });
+
 /**
  * P6.4: re-fetch now, without waiting for the sweep.
  *
@@ -791,6 +844,8 @@ export const DOCUMENT_STATUS_LABEL: Record<string, string> = {
   // ADR D1: an upload's file is deleted once it is indexed, so re-indexing it
   // needs the file again.
   needs_reupload: 'Re-upload to re-index',
+  // 2.3: left out when a rebuild swapped without it. Not a failure of its own.
+  not_searchable: 'Not searchable',
 };
 
 /** What to call a document in a list. Falls back to the uri, then to the
@@ -965,7 +1020,7 @@ export type DocumentFilter = 'all' | 'ready' | 'processing' | 'failed' | 'needs_
 
 export function documentFilterOf(status: string): Exclude<DocumentFilter, 'all'> {
   if (status === 'ready') return 'ready';
-  if (status === 'error') return 'failed';
+  if (status === 'error' || status === 'not_searchable') return 'failed';
   if (status === 'needs_reupload') return 'needs_file';
   return 'processing';
 }

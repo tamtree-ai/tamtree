@@ -12,6 +12,8 @@ import { useEffect, useRef, useState } from 'react';
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router';
 
 import { DocumentDrawer } from '../components/knowledge/DocumentDrawer';
+import { RebuildBanner } from '../components/knowledge/RebuildBanner';
+import { RebuildDialog } from '../components/knowledge/RebuildDialog';
 import { SearchPlayground } from '../components/knowledge/SearchPlayground';
 import { FilterBuilder, type FilterMap } from '../components/knowledge/FilterBuilder';
 import {
@@ -64,7 +66,10 @@ import {
   lastSyncedLabel,
   listMetadataKeys,
   previewDocument,
-  reindexKnowledgeBase,
+  cancelRebuild,
+  getKnowledgeBase,
+  startRebuild,
+  swapRebuild,
   reingestDocument,
   syncKnowledgeBase,
   structuredFormat,
@@ -170,7 +175,7 @@ function statusClass(status: string): string {
   if (status === 'ready') return 'text-good-ink';
   if (status === 'error') return 'text-danger-ink';
   if (status === 'ingesting') return 'text-running-ink';
-  if (status === 'needs_reupload') return 'text-warn-ink';
+  if (status === 'needs_reupload' || status === 'not_searchable') return 'text-warn-ink';
   return 'text-ink-3';
 }
 
@@ -439,6 +444,8 @@ export type KbTab = (typeof KB_TABS)[number];
 
 /** 4.2: documents table rows per page. */
 const DOC_PAGE_SIZE = 50;
+/** 2.3: how often the page asks how a rebuild is going. */
+const REBUILD_POLL_MS = 3000;
 
 function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
   // 4.5: whether the playground may shed the base's filters or floor, search
@@ -469,10 +476,21 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
     // to the server forever for a list that cannot change on its own.
     refetchInterval: (query) => documentsRefetchInterval(query.state.data?.items),
   });
+  // 2.3: the index behind the base — its rebuild, if one runs, and settings
+  // waiting for one. Only the detail read carries it; polled while a rebuild
+  // runs, so the progress and the switch-over show up without a reload.
+  const detail = useQuery({
+    queryKey: ['knowledge-base', kb.id],
+    queryFn: () => getKnowledgeBase(kb.id),
+    enabled: kb.backing === 'vector_store',
+    refetchInterval: (query) => (query.state.data?.index?.rebuild ? REBUILD_POLL_MS : false),
+  });
+  const index = detail.data?.index ?? null;
 
   const invalidate = () => {
     void queryClient.invalidateQueries({ queryKey: ['kb-documents', kb.id] });
     void queryClient.invalidateQueries({ queryKey: ['knowledge-bases'] });
+    void queryClient.invalidateQueries({ queryKey: ['knowledge-base', kb.id] });
   };
 
   const [adding, setAdding] = useState(false);
@@ -551,10 +569,6 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
       invalidate();
     },
   });
-  // A re-index empties the store first (adapters never drop a populated
-  // collection of another width), so it is confirmed, and its outcome — or
-  // its failure — is said out loud rather than left to the table to imply.
-  const [confirmingReindex, setConfirmingReindex] = useState(false);
   // 1.5: one pass for every file a set of old uploads needs, matched by name,
   // each file its own request so one bad file does not sink the rest.
   const bulkInput = useRef<HTMLInputElement>(null);
@@ -584,25 +598,53 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
     onSettled: invalidate,
   });
 
-  const reindex = useMutation({
-    mutationFn: () => reindexKnowledgeBase(kb.id),
-    onSuccess: (page) => {
+  // 2.3: a rebuild builds a second index and switches over when it is
+  // complete, so search never goes short. Asked first: it re-embeds
+  // everything, and the store holds two copies meanwhile.
+  const [rebuildDialog, setRebuildDialog] = useState<'rebuild' | 'save' | null>(null);
+  const rebuildFailed = (error: unknown) =>
+    toast(
+      error instanceof ApiError && error.message
+        ? error.message
+        : 'Couldn’t start the rebuild. Nothing was changed.',
+      'error',
+    );
+  const rebuild = useMutation({
+    mutationFn: () => startRebuild(kb.id),
+    onSuccess: () => {
       invalidate();
-      const stranded = page.items.filter((doc) => doc.status === 'needs_reupload').length;
-      toast(
-        stranded > 0
-          ? `Re-indexing. ${stranded} document${stranded === 1 ? '' : 's'} need${stranded === 1 ? 's' : ''} the file again.`
-          : 'Re-indexing every document.',
-        stranded > 0 ? 'error' : 'success',
-      );
+      toast('Rebuilding. Search keeps using the current index until it finishes.', 'success');
     },
-    onError: (error) =>
-      toast(
-        error instanceof ApiError && error.message
-          ? error.message
-          : 'Couldn’t start the re-index. Nothing was changed.',
-        'error',
-      ),
+    onError: rebuildFailed,
+    onSettled: () => setRebuildDialog(null),
+  });
+  const saveAndRebuild = useMutation({
+    mutationFn: async () => {
+      await updateKnowledgeBase(kb.id, patchFromDraft(kb, draft));
+      return startRebuild(kb.id);
+    },
+    onSuccess: () => {
+      invalidate();
+      toast('Saved. Rebuilding with the new settings; search keeps using the current index.', 'success');
+    },
+    onError: (error) => {
+      invalidate();
+      rebuildFailed(error);
+    },
+    onSettled: () => setRebuildDialog(null),
+  });
+  const cancelRebuilding = useMutation({
+    mutationFn: () => cancelRebuild(kb.id),
+    onSuccess: () => {
+      invalidate();
+      toast('Rebuild cancelled. The index is as it was.', 'success');
+    },
+    onError: () => toast('Couldn’t cancel the rebuild.', 'error'),
+  });
+  const switchOver = useMutation({
+    mutationFn: () => swapRebuild(kb.id),
+    onSuccess: invalidate,
+    onError: () => toast('Couldn’t switch to the new index.', 'error'),
   });
   const syncNow = useMutation({
     mutationFn: () => syncKnowledgeBase(kb.id),
@@ -661,22 +703,16 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
   const runs = indexingRuns.data?.items ?? [];
   const runById = new Map(runs.map((run) => [run.run_id, run]));
 
-  // Documents a re-index cannot read again: an upload whose file is gone (one
-  // indexed before 1.5 kept files: `needs_reupload`), and anything a workflow
-  // wrote. Their vectors go with the purge, so the confirm counts them first.
-  const unreadable = docs.filter(
-    (doc) =>
-      doc.parent_document_id === null &&
-      ((doc.source_kind === 'upload' && doc.status === 'needs_reupload') ||
-        doc.source_kind === 'workflow'),
-  ).length;
   // 1.5: the uploads still waiting for their file, for the bulk re-upload.
   const missingFiles = docs.filter((doc) => doc.status === 'needs_reupload');
-  const storeMoving =
+  // 2.3: on a base with vectors, a new model, store or metric is applied by
+  // a rebuild, so Save asks first and starts one.
+  const needsRebuildOnSave =
+    kb.backing === 'vector_store' &&
     kb.chunk_count > 0 &&
-    (draft.storage.vector_store !== kb.vector_store ||
-      draft.storage.vector_store_connection_id !== kb.vector_store_connection_id);
-  const [confirmingMove, setConfirmingMove] = useState(false);
+    (draft.embed_profile !== kb.embed_profile ||
+      draft.storage.vector_store_connection_id !== kb.vector_store_connection_id ||
+      draft.distance_metric !== kb.distance_metric);
   // 4.3: the document drawer, and the passage to scroll to when a search
   // result opened it.
   const [openDoc, setOpenDoc] = useState<{ id: string; chunkId?: string } | null>(null);
@@ -801,10 +837,12 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
                 <MenuContent>
                   <MenuItem
                     icon={<RefreshCw className="h-4 w-4" aria-hidden />}
-                    disabled={reindex.isPending || docs.length === 0}
-                    onSelect={() => setConfirmingReindex(true)}
+                    disabled={
+                      rebuild.isPending || docs.length === 0 || Boolean(index?.rebuild)
+                    }
+                    onSelect={() => setRebuildDialog('rebuild')}
                   >
-                    Re-index everything
+                    Rebuild index
                   </MenuItem>
                   <MenuSeparator />
                   <MenuItem
@@ -822,7 +860,7 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
                   a field is one you cannot find before you touch one. */}
               <Button
                 disabled={!dirty || save.isPending || !valid}
-                onClick={() => (storeMoving ? setConfirmingMove(true) : save.mutate())}
+                onClick={() => (needsRebuildOnSave ? setRebuildDialog('save') : save.mutate())}
               >
                 {save.isPending ? 'Saving…' : 'Save'}
               </Button>
@@ -853,6 +891,22 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
             event.target.value = '';
             if (files.length > 0) bulkReupload.mutate(files);
           }}
+        />
+
+        <RebuildBanner
+          index={index}
+          busy={rebuild.isPending || cancelRebuilding.isPending || switchOver.isPending}
+          onRebuild={() => setRebuildDialog('rebuild')}
+          onCancel={() => cancelRebuilding.mutate()}
+          onRetryFailed={() =>
+            bulk.mutate({
+              action: 'reingest',
+              ids: docs
+                .filter((doc) => doc.status === 'error' || doc.status === 'not_searchable')
+                .map((doc) => doc.id),
+            })
+          }
+          onSwap={() => switchOver.mutate()}
         />
 
         {missingFiles.length > 0 && (
@@ -1260,7 +1314,7 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
                   density="page"
                   icon={Workflow}
                   title="Pipeline"
-                  description="What happens to each document on its way in, and to each question before it is searched. Ingest changes apply the next time a document is read — use Re-index for everything already here."
+                  description="What happens to each document on its way in, and to each question before it is searched. Ingest changes apply the next time a document is read — use Rebuild index (in the ⋯ menu) for everything already here."
                 >
                   <div className="p-5">
                     <PipelineSettings
@@ -1294,7 +1348,7 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
                   density="page"
                   icon={Scissors}
                   title="Splitting"
-                  description="How documents are cut into pieces before indexing. Applies the next time each document is re-read — use Re-index to apply it to everything already here."
+                  description="How documents are cut into pieces before indexing. Applies the next time each document is re-read — use Rebuild index (in the ⋯ menu) to apply it to everything already here."
                 >
                   <SplitSettings kb={kb} draft={draft} onChange={edit} />
                 </Section>
@@ -1375,42 +1429,16 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
         }}
       />
 
-      <ConfirmDialog
-        isOpen={confirmingReindex}
-        title={`Re-index everything in “${kb.name}”?`}
-        description={
-          `Everything indexed in this base is deleted from its store, then every document is read and indexed again. Search returns less until it finishes.` +
-          (unreadable > 0
-            ? ` ${unreadable} document${unreadable === 1 ? '' : 's'} can’t be read again (uploads whose file is gone, or written by a workflow) and will not be searchable until added again.`
-            : '')
+      <RebuildDialog
+        kbId={kb.id}
+        kbName={kb.name}
+        isOpen={rebuildDialog !== null}
+        mode={rebuildDialog ?? 'rebuild'}
+        isConfirming={rebuild.isPending || saveAndRebuild.isPending}
+        onClose={() => setRebuildDialog(null)}
+        onConfirm={() =>
+          rebuildDialog === 'save' ? saveAndRebuild.mutate() : rebuild.mutate()
         }
-        confirmLabel="Re-index"
-        danger={unreadable > 0}
-        isConfirming={reindex.isPending}
-        onClose={() => setConfirmingReindex(false)}
-        onConfirm={() => {
-          setConfirmingReindex(false);
-          reindex.mutate();
-        }}
-      />
-
-      <ConfirmDialog
-        isOpen={confirmingMove}
-        title="Move this base to another store?"
-        description={
-          `Saving deletes this base’s vectors from the current store. Use Re-index everything afterwards to build them in the new one.` +
-          (unreadable > 0
-            ? ` ${unreadable} document${unreadable === 1 ? '' : 's'} can’t be read again and will need adding again.`
-            : '')
-        }
-        confirmLabel="Save and move"
-        danger
-        isConfirming={save.isPending}
-        onClose={() => setConfirmingMove(false)}
-        onConfirm={() => {
-          setConfirmingMove(false);
-          save.mutate();
-        }}
       />
 
       <DocumentDrawer
@@ -2300,8 +2328,8 @@ function EmbeddingSettings({
         )}
         {changed && kb.chunk_count > 0 && (
           <p className="text-xs text-ink-2">
-            Saving keeps what is indexed, but it was made with the old model: search and new
-            documents need Re-index everything before they work with the new one.
+            Saving rebuilds the index with the new model beside the current one. Search keeps
+            using the current index until the new one is complete.
           </p>
         )}
       </div>
@@ -2317,8 +2345,8 @@ function EmbeddingSettings({
           draft.storage.vector_store_connection_id !== kb.vector_store_connection_id) &&
           kb.chunk_count > 0 && (
             <p className="text-xs text-ink-2">
-              Saving deletes the vectors from the old store. Re-index everything afterwards to
-              build them in the new one.
+              Saving rebuilds the index in the new store. Search keeps using the old one until
+              the new one is complete; then the old store’s copy is deleted.
             </p>
           )}
       </div>
@@ -2425,8 +2453,13 @@ function DocumentStatusCell({ doc, progress = '' }: { doc: KbDocument; progress?
   const stuck = isStuck(doc);
   const startedAt = doc.status === 'ingesting' ? doc.progress?.started_at : null;
   const finishedAt = doc.status === 'ready' ? doc.progress?.finished_at : null;
+  // 2.3: added while the index is being rebuilt, so only in the new one.
+  const afterRebuild = Boolean(doc.searchable_after_rebuild);
   const lines = (
     <>
+      {afterRebuild && (
+        <span className="text-xs font-normal text-ink-3">Searchable after the rebuild</span>
+      )}
       {passagesLine && (
         <span className="text-xs font-normal text-ink-3 tabular-nums">{passagesLine}</span>
       )}
@@ -2450,7 +2483,8 @@ function DocumentStatusCell({ doc, progress = '' }: { doc: KbDocument; progress?
   );
 
   if (!detail) {
-    if (!passagesLine && !progress && !stuck && !startedAt && !finishedAt) return <>{label}</>;
+    if (!passagesLine && !progress && !stuck && !startedAt && !finishedAt && !afterRebuild)
+      return <>{label}</>;
     return (
       <div className="flex flex-col items-start gap-0.5">
         <span>{label}</span>
@@ -2868,8 +2902,8 @@ function RetrievalSettings({
         </Select>
         {metricChanged && kb.chunk_count > 0 && (
           <p className="text-xs text-ink-3">
-            Some storage fixes this when the knowledge base is created. If saving is refused,
-            re-index to change it.
+            The store fixes this when it builds the index, so saving rebuilds it with the new
+            metric. Search keeps using the current index until then.
           </p>
         )}
       </div>

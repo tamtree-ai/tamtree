@@ -26,6 +26,9 @@ export interface ConfirmDialogProps {
   cancelLabel?: string;
   danger?: boolean;
   isConfirming?: boolean;
+  /** The confirm button is off (nothing to confirm yet, or it cannot be done)
+   *  while Cancel stays available — unlike `isConfirming`, which is "busy". */
+  confirmDisabled?: boolean;
   error?: string | null;
   requireTypedConfirmation?: string;
 }
@@ -41,6 +44,7 @@ export function ConfirmDialog({
   cancelLabel = 'Cancel',
   danger = false,
   isConfirming = false,
+  confirmDisabled = false,
   error,
   requireTypedConfirmation,
 }: ConfirmDialogProps) {
@@ -79,7 +83,7 @@ export function ConfirmDialog({
           <Button
             variant={danger ? 'danger' : 'primary'}
             onClick={onConfirm}
-            disabled={isConfirming || !typedOk}
+            disabled={isConfirming || confirmDisabled || !typedOk}
           >
             {isConfirming ? 'Working…' : confirmLabel}
           </Button>

@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen } from '@testing-library/react';
+import { MemoryRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { KnowledgeBase } from '../../lib/knowledge';
@@ -100,7 +101,9 @@ function mount() {
   const onClose = vi.fn();
   render(
     <QueryClientProvider client={client}>
+      <MemoryRouter>
       <NewKnowledgeBaseDrawer isOpen onClose={onClose} onCreated={onCreated} />
+      </MemoryRouter>
     </QueryClientProvider>,
   );
   return { onCreated, onClose };

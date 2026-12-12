@@ -23,7 +23,7 @@ import {
   WORKSPACE_DEFAULT,
 } from '../components/knowledge/EmbeddingProfileSelect';
 import { RerankProfileSelect } from '../components/knowledge/RerankProfileSelect';
-import { Button, Checkbox, ConfirmDialog, DETAIL_COLUMN, DETAIL_GRID, DETAIL_PAGE_FRAME_STICKY, DETAIL_PAGE_WRAPPER, DETAIL_RAIL_SCROLLING, Disclosure, EmptyState, FilterChipGroup, IdentityTile, Input, Label, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, Meter, MetaBar, noticeBox, noticeInk, PageHeader, Pagination, RailWidget, Section, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Skeleton, Slider, StatusDot, StickyActionBar, Table, Tabs, TabsContent, TabsList, TabsTrigger, TagInput, Td, Th, Timestamp, Tooltip, Tr, useToast } from '../components/ui';
+import { Button, Checkbox, ConfirmDialog, DETAIL_COLUMN, DETAIL_GRID, DETAIL_PAGE_FRAME_STICKY, DETAIL_PAGE_WRAPPER, DETAIL_RAIL_SCROLLING, Disclosure, EditableLede, EmptyState, Field, FilterChipGroup, IdentityTile, Input, Label, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, Meter, MetaBar, noticeBox, noticeInk, PageHeader, Pagination, RailWidget, Section, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Skeleton, Slider, StatusDot, StickyActionBar, Table, Tabs, TabsContent, TabsList, TabsTrigger, TagInput, Td, Textarea, Th, Timestamp, Tooltip, Tr, useToast } from '../components/ui';
 import { usePageHeader, useLeaveGuard } from '../layouts/AppShell';
 import { KnowledgeIndexedWith } from './KnowledgeRail';
 import { ExtensionConfigForm, type ExtensionConfigValue } from '../components/knowledge/ExtensionConfigForm';
@@ -202,6 +202,9 @@ function statusClass(status: string): string {
  * cannot clear. Validation happens once, at the bar.
  */
 export interface SettingsDraft {
+  /** 4.8: the base's own name and description, edited here like the rest. */
+  name: string;
+  description: string;
   retriever_mode: RetrieverMode;
   retriever_top_k: string;
   retriever_min_score: string;
@@ -226,6 +229,8 @@ export interface SettingsDraft {
 
 export function draftFromKb(kb: KnowledgeBase): SettingsDraft {
   return {
+    name: kb.name,
+    description: kb.description ?? '',
     retriever_mode: kb.retriever_mode as RetrieverMode,
     retriever_top_k: String(kb.retriever_top_k),
     retriever_min_score: kb.retriever_min_score === null ? '' : String(kb.retriever_min_score),
@@ -265,6 +270,9 @@ export function dirtySections(kb: KnowledgeBase, draft: SettingsDraft): string[]
   const stored = draftFromKb(kb);
   const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
   const sections: string[] = [];
+  if (!same([stored.name, stored.description], [draft.name, draft.description])) {
+    sections.push('About');
+  }
   if (
     !same(
       [
@@ -320,6 +328,7 @@ export function dirtySections(kb: KnowledgeBase, draft: SettingsDraft): string[]
 /** Whether every field a control could have put out of range is in range. One
  *  answer for the whole page, because there is one Save. */
 export function draftIsValid(draft: SettingsDraft): boolean {
+  if (draft.name.trim() === '') return false;
   const k = Number(draft.retriever_top_k);
   if (!Number.isInteger(k) || k < 1 || k > 50) return false;
   if (draft.retriever_min_score.trim() !== '' && !(Number(draft.retriever_min_score) >= 0)) {
@@ -351,6 +360,8 @@ export function patchFromDraft(kb: KnowledgeBase, draft: SettingsDraft): Knowled
   const changed = (key: keyof SettingsDraft) =>
     JSON.stringify(stored[key]) !== JSON.stringify(draft[key]);
 
+  if (changed('name')) patch.name = draft.name.trim();
+  if (changed('description')) patch.description = draft.description.trim();
   if (changed('retriever_mode')) patch.retriever_mode = draft.retriever_mode;
   if (changed('retriever_top_k')) patch.retriever_top_k = Number(draft.retriever_top_k);
   if (changed('retriever_min_score')) {
@@ -811,7 +822,7 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
                         <StoreHealthChip key="health" health={health.data} />,
                       ]
                     : []),
-                  `${docs.length} ${docs.length === 1 ? 'document' : 'documents'} · ${kb.chunk_count} indexed`,
+                  `${docs.length} ${docs.length === 1 ? 'document' : 'documents'} · ${kb.chunk_count.toLocaleString('en')} passages indexed`,
                   <span key="storage">
                     Storage: <StorageName kb={kb} />
                   </span>,
@@ -827,7 +838,14 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
               {kb.name}
             </span>
           }
-          lede={kb.description || undefined}
+          lede={
+            // 4.8: click-to-edit, into the same draft Save writes.
+            <EditableLede
+              value={draft.description}
+              onChange={(description) => edit({ description })}
+              placeholder="What this knowledge base is for"
+            />
+          }
           actions={
             <>
               {/* P6.4: ordered by how often they are wanted and how much they
@@ -1159,7 +1177,7 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
                             <Th>Document</Th>
                             <Th>Tags</Th>
                             <Th fit>Status</Th>
-                            <Th fit>Chunks</Th>
+                            <Th fit>Passages</Th>
                             <Th fit />
                           </Tr>
                         </thead>
@@ -1333,6 +1351,45 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
           <TabsContent value="settings">
             <div className={DETAIL_GRID}>
               <div className={DETAIL_COLUMN}>
+                {/* 4.8: what it is called and what it is for — what an agent
+                    reads when deciding whether to search it. */}
+                <Section
+                  density="page"
+                  icon={FileText}
+                  title="About"
+                  description="Agents read the name and description to decide whether this knowledge base can answer a question, so say what is in it."
+                >
+                  <div className="flex flex-col gap-4 p-5">
+                    <Field
+                      htmlFor={`kb-name-${kb.id}`}
+                      label="Name"
+                      error={draft.name.trim() === '' ? 'A name is required.' : undefined}
+                    >
+                      {(field) => (
+                        <Input
+                          {...field}
+                          value={draft.name}
+                          onChange={(event) => edit({ name: event.target.value })}
+                        />
+                      )}
+                    </Field>
+                    <Field
+                      htmlFor={`kb-description-${kb.id}`}
+                      label="Description"
+                      hint="One or two sentences: what it covers, and who it is for."
+                    >
+                      {(field) => (
+                        <Textarea
+                          {...field}
+                          rows={3}
+                          value={draft.description}
+                          onChange={(event) => edit({ description: event.target.value })}
+                        />
+                      )}
+                    </Field>
+                  </div>
+                </Section>
+
                 <Section
                   density="page"
                   icon={Workflow}
@@ -1400,7 +1457,7 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
                   density="page"
                   icon={Database}
                   title="Storage & embedding"
-                  description="What turns text into vectors, and where those vectors live. Both are identity: changing either means the existing vectors no longer match, so re-index after saving."
+                  description="What turns text into vectors, and where those vectors live. Both are identity: saving a change to either on a base with documents rebuilds the index, and search keeps using the current one until that is done."
                 >
                   <EmbeddingSettings kb={kb} draft={draft} onChange={edit} />
                 </Section>
@@ -1589,7 +1646,7 @@ function IndexingRunsPanel({ runs, loading }: { runs: IndexingRun[]; loading: bo
               <Th fit className="py-1.5 pr-3">Status</Th>
               <Th fit className="py-1.5 pr-3">Took</Th>
               <Th fit className="py-1.5 pr-3">Docs</Th>
-              <Th fit className="py-1.5">Chunks</Th>
+              <Th fit className="py-1.5">Passages</Th>
             </Tr>
           </thead>
           <tbody>

@@ -104,4 +104,20 @@ describe('FilterBuilder', () => {
     render(<Harness initial={{ country: 'LK' }} />);
     expect(screen.getByText(/equals this value/)).toBeTruthy();
   });
+
+  it('starts again from a value changed outside it, as Discard does (4.8)', () => {
+    stubKeys();
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const view = (value: FilterMap) => (
+      <QueryClientProvider client={client}>
+        <FilterBuilder value={value} kbId={KB_ID} onChange={vi.fn()} />
+      </QueryClientProvider>
+    );
+    const { rerender } = render(view({ country: 'LK' }));
+    expect((screen.getByLabelText('Value') as HTMLInputElement).value).toBe('LK');
+    rerender(view({ country: 'AU' }));
+    expect((screen.getByLabelText('Value') as HTMLInputElement).value).toBe('AU');
+    rerender(view({}));
+    expect(screen.queryByLabelText('Value')).toBeNull();
+  });
 });

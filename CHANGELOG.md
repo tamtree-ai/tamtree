@@ -127,6 +127,15 @@ section as the GitHub Release notes (see `RELEASING.md`).
   the "whole knowledge base as context" mode, test-question drafting and the
   coming passage browser need. Plugin authors: `ClientCache` (contracts
   2.16.0) is the shared, bounded client cache.
+- **Knowledge base polish.** Rename a knowledge base and edit its
+  description on its page: click the description under the title, or use
+  Settings › About. The setup wizard asks for an optional description. Its
+  "None of these" choice now undoes what an earlier choice set up, and it asks
+  before a choice replaces changes you made in step 5. The wizard also shows
+  the name of the chosen connection, and its pipeline step no longer points at
+  sections it doesn't have. Discarding settings changes now also resets the
+  search filters. "Passages" is the one word for what a document is split
+  into.
 - **Everywhere a knowledge base is chosen, it says whether it is ready.**
   The agent's knowledge picker, a workflow step's knowledge picker and the
   step's own notice show when a base is a draft, has no storage, is empty, is

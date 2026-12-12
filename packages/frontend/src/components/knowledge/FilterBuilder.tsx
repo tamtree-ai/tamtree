@@ -15,7 +15,7 @@
  */
 
 import { useQuery } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 
 import { listMetadataKeys, type FilterValue } from '../../lib/knowledge';
 import { Button, Combobox, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui';
@@ -91,6 +91,17 @@ export function FilterBuilder({
   // them from `value` would delete a half-typed key the moment it round-trips.
   const [rows, setRows] = useState<Row[]>(() => rowsFrom(value));
   const [nextId, setNextId] = useState(() => rowsFrom(value).length);
+  // 4.8: a value changed from outside — Discard, or settings copied in from
+  // the Test tab — re-seeds the rows. Editing never trips this: every edit
+  // reports the rows' own filters, so they agree, and a half-typed row (which
+  // is not a filter yet) survives the round trip.
+  useEffect(() => {
+    setRows((current) =>
+      JSON.stringify(toFilters(current)) === JSON.stringify(value) ? current : rowsFrom(value),
+    );
+    // Re-seeded rows take ids from 0; keep new ones clear of them.
+    setNextId((current) => Math.max(current, rowsFrom(value).length));
+  }, [value]);
 
   const keys = useQuery({
     queryKey: ['kb-metadata-keys', kbId],

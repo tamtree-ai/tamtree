@@ -127,3 +127,4 @@ export { Tooltip } from './tooltip';
 export type { TooltipProps } from './tooltip';
 export { CARD_TABLE_VIEW_OPTIONS, ViewToggle } from './view-toggle';
 export type { ViewToggleOption, ViewToggleProps } from './view-toggle';
+export { EditableLede } from './editable-lede';

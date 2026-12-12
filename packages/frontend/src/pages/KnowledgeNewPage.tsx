@@ -100,6 +100,7 @@ import {
   updateKnowledgeBase,
 } from '../lib/knowledge';
 import { useDocumentUploadRules } from '../lib/useDocumentUploadRules';
+import { listVectorStoreConnections } from '../lib/vectorStores';
 import { KnowledgeIndexedWithEmpty } from './KnowledgeRail';
 
 /** The two options that are not extensions, because they resolve no source. */
@@ -199,6 +200,9 @@ export function KnowledgeNewPage() {
   const [kbId, setKbId] = useState<string | null>(draftParam);
   const [hydrated, setHydrated] = useState(draftParam === null);
   const [name, setName] = useState('');
+  // 4.8: optional, saved with the name; agents read it to decide whether to search.
+  const [description, setDescription] = useState('');
+  const [savedDescription, setSavedDescription] = useState('');
   const [savedName, setSavedName] = useState('');
   const [nameError, setNameError] = useState<string | null>(null);
   const [kind, setKind] = useState<string | null>(null);
@@ -213,10 +217,23 @@ export function KnowledgeNewPage() {
     vector_store: '',
     vector_store_connection_id: null,
   });
+  const connections = useQuery({
+    queryKey: ['vector-store-connections'],
+    queryFn: listVectorStoreConnections,
+  });
+  const connectionName =
+    connections.data?.items.find((row) => row.id === storage.vector_store_connection_id)?.name ??
+    null;
   const [useCase, setUseCase] = useState<string | null>(null);
   const [backing, setBacking] = useState<'vector_store' | 'provider'>('vector_store');
   const [providerChoice, setProviderChoice] = useState<ProviderChoice>(NO_PROVIDER);
   const [pipelineDraft, setPipelineDraft] = useState<PipelineDraft>({
+    pipeline: DEFAULT_PIPELINE,
+    query: DEFAULT_QUERY_PIPELINE,
+  });
+  // 4.8: what a card (or the built-in defaults) last put in step 5, so
+  // choosing another card can ask before replacing changes made there.
+  const presetPipeline = useRef<PipelineDraft>({
     pipeline: DEFAULT_PIPELINE,
     query: DEFAULT_QUERY_PIPELINE,
   });
@@ -272,6 +289,8 @@ export function KnowledgeNewPage() {
     setKbId(kb.id);
     setName(kb.name);
     setSavedName(kb.name);
+    setDescription(kb.description ?? '');
+    setSavedDescription(kb.description ?? '');
     setUseCase(state.use_case ?? null);
     if (kb.backing === 'provider') {
       setBacking('provider');
@@ -295,6 +314,7 @@ export function KnowledgeNewPage() {
     setText(state.text ?? '');
     setFiles(state.files ?? []);
     setPipelineDraft({ pipeline: pipelineOf(kb), query: queryPipelineOf(kb) });
+    presetPipeline.current = { pipeline: pipelineOf(kb), query: queryPipelineOf(kb) };
     if (kb.embed_profile) {
       setEmbedProfile(kb.embed_profile);
       setTouchedEmbed(true);
@@ -393,16 +413,18 @@ export function KnowledgeNewPage() {
       if (kbId === null) {
         return createKnowledgeBase({
           name: next,
+          description: description.trim(),
           status: 'draft',
           draft: { step: 1 },
           embed_profile: embedProfile === WORKSPACE_DEFAULT ? '' : embedProfile,
         });
       }
-      return updateKnowledgeBase(kbId, { name: next });
+      return updateKnowledgeBase(kbId, { name: next, description: description.trim() });
     },
     onSuccess: (kb) => {
       setNameError(null);
       setSavedName(kb.name);
+      setSavedDescription(kb.description ?? '');
       setSaveState('saved');
       if (kbId === null) {
         setKbId(kb.id);
@@ -421,7 +443,12 @@ export function KnowledgeNewPage() {
   });
   const commitName = () => {
     const next = name.trim();
-    if (next === '' || next === savedName || saveName.isPending) return;
+    if (
+      next === '' ||
+      (next === savedName && description.trim() === savedDescription) ||
+      saveName.isPending
+    )
+      return;
     saveName.mutate(next);
   };
 
@@ -500,8 +527,22 @@ export function KnowledgeNewPage() {
   /* ---- step 2 -------------------------------------------------------------- */
 
   const chooseUseCase = (id: string) => {
+    // 4.8: a card fills step 5 in; one edited since is not replaced silently.
+    const edited = JSON.stringify(pipelineDraft) !== JSON.stringify(presetPipeline.current);
+    if (
+      edited &&
+      !window.confirm('This replaces the changes you made in step 5 with this choice’s. Continue?')
+    )
+      return;
     if (id === NO_USE_CASE) {
+      // 4.8: "None of these" undoes what an earlier card chose, rather than
+      // keeping its store and stages under a choice that says none.
+      const defaults = { pipeline: DEFAULT_PIPELINE, query: DEFAULT_QUERY_PIPELINE };
       setUseCase(NO_USE_CASE);
+      setBacking('vector_store');
+      setProviderChoice(NO_PROVIDER);
+      setPipelineDraft(defaults);
+      presetPipeline.current = defaults;
       return;
     }
     const card = USE_CASES.find((entry) => entry.id === id);
@@ -510,6 +551,7 @@ export function KnowledgeNewPage() {
     setUseCase(id);
     setBacking(preset.backing);
     setPipelineDraft({ pipeline: preset.pipeline, query: preset.query });
+    presetPipeline.current = { pipeline: preset.pipeline, query: preset.query };
     if (preset.backing === 'provider') {
       setProviderChoice({ ...NO_PROVIDER, provider: preset.provider });
     }
@@ -747,6 +789,22 @@ export function KnowledgeNewPage() {
                         setName(event.target.value);
                         setNameError(null);
                       }}
+                      onBlur={() => kbId !== null && commitName()}
+                    />
+                  )}
+                </Field>
+                <Field
+                  htmlFor="kb-description"
+                  label="Description (optional)"
+                  hint="What it covers. Agents read this to decide whether to search it."
+                >
+                  {(field) => (
+                    <Textarea
+                      {...field}
+                      rows={2}
+                      value={description}
+                      placeholder="Our returns, shipping and warranty policies"
+                      onChange={(event) => setDescription(event.target.value)}
                       onBlur={() => kbId !== null && commitName()}
                     />
                   )}
@@ -1063,6 +1121,7 @@ export function KnowledgeNewPage() {
                   }
                   value={pipelineDraft}
                   onChange={setPipelineDraft}
+                  context="wizard"
                 />
 
                 {/* Advanced last and collapsed: plumbing must not compete with
@@ -1116,7 +1175,11 @@ export function KnowledgeNewPage() {
           <div className={DETAIL_RAIL_SCROLLING}>
             <KnowledgeIndexedWithEmpty
               modelLabel={embedProfile === WORKSPACE_DEFAULT ? 'Workspace default' : embedProfile}
-              storeLabel={storage.vector_store || 'Not chosen yet'}
+              storeLabel={
+                // 4.8: the connection's own name, which is what the person chose.
+                connectionName ??
+                (storage.vector_store || 'Not chosen yet')
+              }
             />
           </div>
         </div>

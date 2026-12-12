@@ -21,7 +21,7 @@
 
 import { useQuery } from '@tanstack/react-query';
 import { Bot } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect } from 'react';
 import { useParams } from 'react-router';
 
 import { AgentInitialTile } from '../components/agents/AgentInitialTile';
@@ -29,7 +29,7 @@ import { AgentConfigSections } from '../components/attachments/AgentConfigSectio
 import { useAgentEditor } from '../components/attachments/useAgentEditor';
 import { useAttachmentCatalogs } from '../components/attachments/useAttachmentCatalogs';
 import { TemplateOriginChip } from '../components/TemplateOriginChip';
-import { Button, DETAIL_COLUMN, DETAIL_GRID, DETAIL_PAGE_FRAME_STICKY, DETAIL_PAGE_WRAPPER, DETAIL_RAIL_SCROLLING, MetaBar, PageHeader, Skeleton, StickyActionBar, useToast } from '../components/ui';
+import { Button, DETAIL_COLUMN, DETAIL_GRID, DETAIL_PAGE_FRAME_STICKY, DETAIL_PAGE_WRAPPER, DETAIL_RAIL_SCROLLING, EditableLede, MetaBar, PageHeader, Skeleton, StickyActionBar, useToast } from '../components/ui';
 import { useLeaveGuard, usePageHeader } from '../layouts/AppShell';
 import { getAgentInsights } from '../lib/agents';
 import { useRecordOpen } from '../lib/search';
@@ -37,65 +37,6 @@ import { AgentHeaderActions } from './AgentHeaderActions';
 import { AgentInsightsRail } from './AgentInsightsRail';
 import { AgentUsagePopover } from './AgentUsagePopover';
 import { AgentVersionHistoryWidget } from './AgentVersionHistory';
-
-/**
- * The hero's description, click-to-edit inline (D-AI11) — never a modal. Local
- * `draft` so keystrokes don't dirty the form until the field commits (blur or
- * Enter); Escape reverts without touching form state at all.
- */
-function DescriptionLede({
-  value,
-  onChange,
-}: {
-  value: string;
-  onChange: (value: string) => void;
-}) {
-  const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState(value);
-
-  useEffect(() => {
-    if (!editing) setDraft(value);
-  }, [value, editing]);
-
-  const commit = () => {
-    onChange(draft.trim());
-    setEditing(false);
-  };
-
-  if (editing) {
-    return (
-      <input
-        autoFocus
-        value={draft}
-        onChange={(e) => setDraft(e.target.value)}
-        onBlur={commit}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter') {
-            e.preventDefault();
-            commit();
-          }
-          if (e.key === 'Escape') {
-            setDraft(value);
-            setEditing(false);
-          }
-        }}
-        placeholder="What this agent is for"
-        aria-label="Description"
-        className="w-full max-w-[640px] rounded border border-line bg-surface px-2 py-1 text-lg text-ink-2 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand"
-      />
-    );
-  }
-
-  return (
-    <button
-      type="button"
-      onClick={() => setEditing(true)}
-      className="-mx-2 -my-1 rounded px-2 py-1 text-left hover:bg-hover focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand"
-    >
-      {value || <span className="text-ink-3 italic">Add a description…</span>}
-    </button>
-  );
-}
 
 /* Task 7.5's wrapper and grid were private constants here, shadowing the
    exported ones by the same names — same measurements, separately maintained,
@@ -220,9 +161,10 @@ export function AgentDetailPage() {
             </span>
           }
           lede={
-            <DescriptionLede
+            <EditableLede
               value={form.description}
               onChange={(value) => set('description', value)}
+              placeholder="What this agent is for"
             />
           }
           actions={

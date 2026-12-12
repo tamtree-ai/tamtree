@@ -443,6 +443,8 @@ export interface KnowledgeBaseCreate {
 
 /** Editable retrieval settings (P6.7). Omitted fields are left unchanged. */
 export interface KnowledgeBaseUpdate {
+  /** 4.8: editable on the detail page (with `name`, below). */
+  description?: string;
   /** Changing this clears `embed_dim`/`embed_model` server-side — the stored
    *  vectors were made by the old one, so the KB needs re-indexing (P3.4). */
   embed_profile?: string;

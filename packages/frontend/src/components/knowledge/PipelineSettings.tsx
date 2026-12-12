@@ -373,11 +373,26 @@ export function PipelineSettings({
   kb,
   value,
   onChange,
+  context = 'settings',
 }: {
   kb: KnowledgeBase;
   value: PipelineDraft;
   onChange: (next: PipelineDraft) => void;
+  /** 4.8: where it is shown, so the copy points at sections that exist there:
+   *  the wizard has no Splitting or Prepare content section of its own. */
+  context?: 'settings' | 'wizard';
 }) {
+  const where = {
+    prepare:
+      context === 'wizard'
+        ? 'Redaction and summaries — on the Settings tab once it is created.'
+        : 'Redaction and summaries — set under Prepare content.',
+    chunk:
+      context === 'wizard'
+        ? 'Built-in — tune it on the Settings tab once it is created'
+        : 'Built-in — set under Splitting',
+    embed: context === 'wizard' ? 'chosen in step 3.' : 'set under Storage & embedding.',
+  };
   const parsers = useFamily('document_parsers');
   const chunkers = useFamily('chunkers');
   const enrichers = useFamily('chunk_enrichers');
@@ -453,13 +468,13 @@ export function PipelineSettings({
         </li>
         <li className="text-sm">
           <p className="font-medium text-ink">Prepare</p>
-          <p className="text-xs text-ink-3">Redaction and summaries — set under Prepare content.</p>
+          <p className="text-xs text-ink-3">{where.prepare}</p>
         </li>
         <li>
           <StagePicker
             id={`${idPrefix}-chunker`}
-            title="Chunk"
-            builtInLabel="Built-in — set under Splitting"
+            title="Split into passages"
+            builtInLabel={where.chunk}
             extensions={chunkers.data?.items ?? []}
             stage={pipeline.chunker}
             onChange={(chunker) => setPipeline({ chunker })}
@@ -476,8 +491,7 @@ export function PipelineSettings({
         <li className="text-sm">
           <p className="font-medium text-ink">Embed</p>
           <p className="text-xs text-ink-3">
-            With {kb.embed_profile || 'the workspace default model'} — set under Storage &amp;
-            embedding.
+            With {kb.embed_profile || 'the workspace default model'} — {where.embed}
           </p>
         </li>
         <li className="flex flex-col gap-1 text-sm">

@@ -285,7 +285,7 @@ describe('AppShell sidebar', () => {
     }
     expect(screen.queryByRole('link', { name: 'Evaluations' })).toBeNull();
     expect(screen.queryByRole('link', { name: 'Personas' })).toBeNull();
-    expect(screen.queryByRole('link', { name: 'Connections' })).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Credentials' })).toBeNull();
     expect(screen.queryByRole('link', { name: 'Templates' })).toBeNull(); // folded in Library
   });
 
@@ -335,7 +335,7 @@ describe('AppShell sidebar', () => {
     const text = (name: string) => screen.getByRole('button', { name }).textContent;
     await screen.findByRole('button', { name: 'Library' });
     expect(text('Library')).toMatch(/Library\s*5$/);
-    expect(text('Set up')).toMatch(/Set up\s*4$/);
+    expect(text('Set up')).toMatch(/Set up\s*5$/);
     expect(text('Improve')).toMatch(/Improve\s*2$/);
     fireEvent.click(screen.getByRole('button', { name: 'Library' }));
     expect(text('Library')).toBe('Library');
@@ -346,7 +346,7 @@ describe('AppShell sidebar', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Library' }));
     expect(screen.getByRole('link', { name: 'Skills' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Set up' }));
-    expect(screen.getByRole('link', { name: 'Connections' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Credentials' })).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Skills' })).toBeNull();
     expect(screen.getByRole('button', { name: 'Library' })).toHaveAttribute(
       'aria-expanded',
@@ -354,12 +354,12 @@ describe('AppShell sidebar', () => {
     );
   });
 
-  it('lists Set up as Connections, Models, Extensions, Widgets', async () => {
+  it('lists Set up as Tools & MCP, Credentials, Models, Extensions, Widgets', async () => {
     mountShell('/dashboard');
     fireEvent.click(await screen.findByRole('button', { name: 'Set up' }));
     const nav = screen.getByRole('navigation', { name: 'Primary' });
     const labels = Array.from(nav.querySelectorAll('a')).map((a) => a.textContent);
-    expect(labels.slice(6)).toEqual(['Connections', 'Models', 'Extensions', 'Widgets']);
+    expect(labels.slice(6)).toEqual(['Tools & MCP', 'Credentials', 'Models', 'Extensions', 'Widgets']);
   });
 
   /* The group holding the current page is locked open: the active item is never

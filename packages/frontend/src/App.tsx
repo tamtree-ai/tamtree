@@ -9,7 +9,7 @@
  */
 
 import { lazy, type ComponentType, type LazyExoticComponent } from 'react';
-import { Navigate, Outlet, Route, Routes } from 'react-router';
+import { Navigate, Outlet, Route, Routes, useSearchParams } from 'react-router';
 
 import {
   extensionLanding,
@@ -56,7 +56,6 @@ function page<K extends string>(
   return lazy(async () => ({ default: (await load())[name] as ComponentType }));
 }
 
-const ConnectionsHubPage = page(() => import('./pages/hubs'), 'ConnectionsHubPage');
 const FeedbackHubPage = page(() => import('./pages/hubs'), 'FeedbackHubPage');
 const ModelsHubPage = page(() => import('./pages/hubs'), 'ModelsHubPage');
 const AccountPage = page(() => import('./pages/AccountPage'), 'AccountPage');
@@ -68,6 +67,8 @@ const AssetOutputPage = page(() => import('./pages/AssetOutputPage'), 'AssetOutp
 const AssetNewPage = page(() => import('./pages/AssetNewPage'), 'AssetNewPage');
 const AssetsPage = page(() => import('./pages/AssetsPage'), 'AssetsPage');
 const BudgetsPage = page(() => import('./pages/BudgetsPage'), 'BudgetsPage');
+const ToolsPage = page(() => import('./pages/ToolsPage'), 'ToolsPage');
+const CredentialsPage = page(() => import('./pages/CredentialsPage'), 'CredentialsPage');
 const CredentialEditPage = page(() => import('./pages/CredentialEditPage'), 'CredentialEditPage');
 const CredentialNewPage = page(() => import('./pages/CredentialNewPage'), 'CredentialNewPage');
 const ConfirmEmailPage = page(() => import('./pages/ConfirmEmailPage'), 'ConfirmEmailPage');
@@ -120,6 +121,15 @@ function ExtensionLanding() {
   if (edition.isPending) return null;
   const to = (user && edition.data && extensionLanding(user, edition.data)) || startPath(user);
   return <Navigate to={to} replace />;
+}
+
+/** `/tools`. Credentials used to be a tab here (`?tab=credentials`); that link
+ *  is bookmarked and in older docs, so it goes to the page Credentials is now.
+ *  Any other `tab` is the Tools listing's own filter and stays. */
+function ToolsRoute() {
+  const [params] = useSearchParams();
+  if (params.get('tab') === 'credentials') return <Navigate to="/credentials" replace />;
+  return <ToolsPage />;
 }
 
 function Landing() {
@@ -190,7 +200,7 @@ export function App() {
                 segment higher either way, so /agents/new is never an agent. */}
             <Route path="/agents/new" element={<AgentNewPage />} />
             <Route path="/agents/:id" element={<AgentDetailPage />} />
-            <Route path="/tools" element={<ConnectionsHubPage />} />
+            <Route path="/tools" element={<ToolsRoute />} />
             {/* Before `:id`, or `new` matches the detail route as an id. */}
             <Route path="/tools/servers/new" element={<McpServerNewPage />} />
             <Route path="/tools/servers/:id" element={<McpServerDetailPage />} />
@@ -235,7 +245,7 @@ export function App() {
             <Route path="/evals/:id" element={<EvalSuiteDetailPage />} />
             <Route path="/feedback" element={<FeedbackHubPage />} />
             <Route path="/budgets" element={<BudgetsPage />} />
-            <Route path="/credentials" element={<Navigate to="/tools?tab=credentials" replace />} />
+            <Route path="/credentials" element={<CredentialsPage />} />
             <Route path="/credentials/new" element={<CredentialNewPage />} />
             <Route path="/credentials/:id/edit" element={<CredentialEditPage />} />
             <Route path="/widgets" element={<WidgetsPage />} />

@@ -13,16 +13,19 @@ describe('nav-map', () => {
     const main = NAV_GROUPS[0]!.items.map((i) => i.label);
     expect(main).toEqual(['Home', 'Runs', 'Workflows', 'Agents', 'Trust', 'Assets']);
     expect(NAV_GROUPS[1]!.items[0]!.label).toBe('Templates');
-    expect(NAV_GROUPS.flatMap((g) => g.items)).toHaveLength(17);
+    expect(NAV_GROUPS.flatMap((g) => g.items)).toHaveLength(18);
     expect(navIconFor('/templates')).not.toBeNull();
   });
 
   it('lights a merged entry on the routes of its old pages', () => {
     const models = NAV_GROUPS.flatMap((g) => g.items).find((i) => i.label === 'Models')!;
     expect(isItemActive('/model-collections/abc', models)).toBe(true);
-    const connections = NAV_GROUPS.flatMap((g) => g.items).find((i) => i.label === 'Connections')!;
-    expect(isItemActive('/credentials/new', connections)).toBe(true);
-    expect(isItemActive('/skills', connections)).toBe(false);
+    const credentials = NAV_GROUPS.flatMap((g) => g.items).find((i) => i.label === 'Credentials')!;
+    expect(isItemActive('/credentials/new', credentials)).toBe(true);
+    expect(isItemActive('/skills', credentials)).toBe(false);
+    const tools = NAV_GROUPS.flatMap((g) => g.items).find((i) => i.label === 'Tools & MCP')!;
+    expect(isItemActive('/credentials', tools)).toBe(false);
+    expect(activeGroupLabel('/credentials')).toBe('Set up');
   });
 
   it('finds the foldable group holding a page, and none for the core loop', () => {

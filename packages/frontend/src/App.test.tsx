@@ -4,15 +4,18 @@ import { MemoryRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { App } from './App';
+import { ToastProvider } from './components/ui';
 import { withPermissions } from './test/permissions';
 
 function renderAt(path: string) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={queryClient}>
-      <MemoryRouter initialEntries={[path]}>
-        <App />
-      </MemoryRouter>
+      <ToastProvider>
+        <MemoryRouter initialEntries={[path]}>
+          <App />
+        </MemoryRouter>
+      </ToastProvider>
     </QueryClientProvider>,
   );
 }
@@ -159,7 +162,7 @@ describe('App', () => {
     }
     for (const [group, labels] of [
       ['Library', ['Templates', 'Skills', 'Knowledge', 'Personas', 'Memory']],
-      ['Set up', ['Connections', 'Models', 'Extensions', 'Widgets']],
+      ['Set up', ['Tools & MCP', 'Credentials', 'Models', 'Extensions', 'Widgets']],
       ['Improve', ['Feedback', 'Evaluations']],
     ] as const) {
       fireEvent.click(screen.getByRole('button', { name: group }));
@@ -205,5 +208,40 @@ describe('App', () => {
         'page',
       );
     });
+  });
+
+  it('sends the old /tools?tab=credentials link to the Credentials page', async () => {
+    const user = withPermissions({
+      id: 'u1',
+      email: 'ada@example.com',
+      name: 'Ada',
+      workspace_id: 'ws1',
+      workspace_name: "Ada's workspace",
+      role: 'owner',
+    });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        const body = url.includes('/api/auth/workspaces')
+          ? { items: [], current_workspace_id: 'ws1' }
+          : url.includes('/api/credentials')
+            ? { items: [] }
+            : user;
+        return new Response(JSON.stringify(body), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }),
+    );
+    renderAt('/tools?tab=credentials');
+    await screen.findByRole('link', { name: 'Settings' });
+    await waitFor(() => {
+      expect(screen.getByRole('link', { name: 'Credentials' })).toHaveAttribute(
+        'aria-current',
+        'page',
+      );
+    });
+    expect(screen.queryByRole('tab', { name: 'Tools & MCP' })).toBeNull();
   });
 });

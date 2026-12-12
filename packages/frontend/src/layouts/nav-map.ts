@@ -21,6 +21,7 @@ import {
   GitBranch,
   Home,
   Images,
+  KeyRound,
   LayoutTemplate,
   ListChecks,
   MessageCircle,
@@ -111,12 +112,8 @@ export const NAV_GROUPS: NavGroup[] = [
     label: 'Set up',
     collapsible: true,
     items: [
-      {
-        to: '/tools',
-        label: 'Connections',
-        icon: Wrench,
-        alsoActive: ['/credentials'],
-      },
+      { to: '/tools', label: 'Tools & MCP', icon: Wrench },
+      { to: '/credentials', label: 'Credentials', icon: KeyRound },
       { to: '/models', label: 'Models', icon: Cpu, alsoActive: ['/model-collections'] },
       { to: '/extensions', label: 'Extensions', icon: Boxes },
       { to: '/widgets', label: 'Widgets', icon: MessageCircle },

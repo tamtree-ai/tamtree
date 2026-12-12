@@ -1072,6 +1072,9 @@ PATH_PARAMS: dict[str, str | None] = {
     "case_id": None,
     "eval_run_id": None,
     "document_id": None,
+    # Knowledge indexing 4.7: a saved test question, under its knowledge base
+    # in the path, like a document.
+    "question_id": None,
     "step_id": None,
     "param": None,
     # workspace-level, or a name
@@ -1089,6 +1092,9 @@ PATH_PARAMS: dict[str, str | None] = {
     # caller's linked identities (checked against the session user in-handler).
     "provider_id": None,
     "identity_id": None,
+    # Knowledge indexing 2.4/3.4: a collection a drop could not remove, which
+    # belongs to the workspace (its connection may be gone).
+    "drop_id": None,
 }
 
 

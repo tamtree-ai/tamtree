@@ -822,7 +822,7 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
                         <StoreHealthChip key="health" health={health.data} />,
                       ]
                     : []),
-                  `${docs.length} ${docs.length === 1 ? 'document' : 'documents'} · ${kb.chunk_count.toLocaleString('en')} passages indexed`,
+                  `${docs.length} ${docs.length === 1 ? 'document' : 'documents'} · ${kb.chunk_count.toLocaleString('en')} ${kb.chunk_count === 1 ? 'passage' : 'passages'} indexed`,
                   <span key="storage">
                     Storage: <StorageName kb={kb} />
                   </span>,
@@ -1058,7 +1058,7 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
                   density="page"
                   icon={FileText}
                   title="Documents"
-                  description="What this knowledge base can answer from. Each one is split into pieces and indexed."
+                  description="What this knowledge base can answer from. Each one is split into passages and indexed."
                   count={ingestActivityLabel(docs) ? <>· {ingestActivityLabel(docs)}</> : undefined}
                 >
                   {adding && (

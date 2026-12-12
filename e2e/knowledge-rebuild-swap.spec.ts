@@ -68,7 +68,7 @@ test('a rebuild swaps to a new index without search going short', async ({ page 
     mimeType: 'text/markdown',
     buffer: Buffer.from(`# Notes\n\nThe ${phrase} points at the boathouse.\n`),
   });
-  await page.getByRole('button', { name: 'Add document' }).click();
+  await page.getByRole('button', { name: 'Add document', exact: true }).click();
   const row = page.getByRole('row', { name: new RegExp(fileName) });
   await expect(row.getByText('Ready', { exact: true })).toBeVisible({ timeout: 120_000 });
   expect((await search()).some((chunk) => chunk.text.includes(phrase))).toBe(true);

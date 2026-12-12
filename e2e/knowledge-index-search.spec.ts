@@ -73,7 +73,7 @@ test('a document indexed into Qdrant is found from the Test tab', async ({ page 
       `# Field notes\n\nThe ${phrase} hangs by the river gate.\n\nNothing else here mentions it.\n`,
     ),
   });
-  await page.getByRole('button', { name: 'Add document' }).click();
+  await page.getByRole('button', { name: 'Add document', exact: true }).click();
 
   // -- wait for Ready, in the table ------------------------------------------------
   const row = page.getByRole('row', { name: new RegExp(fileName) });
@@ -86,8 +86,8 @@ test('a document indexed into Qdrant is found from the Test tab', async ({ page 
   await expect(page).toHaveURL(/tab=test/);
   // Untouched: it searches as an agent would (4.5).
   await expect(page.getByText('Searches use this knowledge base’s own settings')).toBeVisible();
-  await page.getByLabel('Question').fill(phrase);
-  await page.getByRole('button', { name: 'Search' }).click();
+  await page.getByLabel('Question', { exact: true }).fill(phrase);
+  await page.getByRole('button', { name: 'Search', exact: true }).click();
 
   const passage = page.getByRole('listitem').filter({ hasText: phrase }).first();
   await expect(passage).toBeVisible({ timeout: 30_000 });

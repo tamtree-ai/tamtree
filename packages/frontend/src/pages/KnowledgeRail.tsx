@@ -30,7 +30,7 @@ export function KnowledgeIndexedWith({ kb }: { kb: KnowledgeBase }) {
             />
           )}
           <RailStat
-            label="Pieces"
+            label="Passages"
             value={<span className="tabular-nums">{kb.chunk_count}</span>}
           />
         </>

@@ -32,7 +32,7 @@ unmodified.
 
 import logging
 from collections.abc import AsyncIterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Literal
 
 from sqlalchemy import text
@@ -284,7 +284,40 @@ class KnowledgeRetrievalService:
             payload = await self._pipeline.deep(workspace_id, bases, call, max_rounds=max_rounds)
         else:
             payload = await self._pipeline.run(workspace_id, bases, call)
-        return _to_result(payload)
+        result = _to_result(payload)
+        if not any(not chunk.is_context for chunk in result.chunks):
+            # 5.3: nothing found, and the reason may be the base rather than
+            # the question: empty, or still indexing. Said in `used`, so an
+            # agent answers "still indexing" instead of "no matches".
+            why = await self._why_empty(workspace_id, bases)
+            if why is not None:
+                tags = [*result.used.degradations, why]
+                result = replace(
+                    result, used=replace(result.used, degradations=tags, degraded=", ".join(tags))
+                )
+        return result
+
+    async def _why_empty(self, workspace_id: str, bases: list[str]) -> str | None:
+        """`kb_empty` when the bases hold no documents, `kb_indexing` when
+        none is searchable yet but some are on their way; else `None`."""
+        async with self._engine.begin() as conn:
+            await set_tenant(conn, workspace_id)
+            row = (
+                await conn.execute(
+                    text(
+                        "SELECT count(*) AS documents,"
+                        " count(*) FILTER (WHERE status IN ('pending', 'ingesting')) AS coming,"
+                        " count(*) FILTER (WHERE status = 'ready' AND chunk_count > 0) AS ready"
+                        " FROM kb_documents WHERE kb_id = ANY(CAST(:kbs AS uuid[]))"
+                    ),
+                    {"kbs": bases},
+                )
+            ).one()
+        if int(row.documents) == 0:
+            return "kb_empty"
+        if int(row.ready) == 0 and int(row.coming) > 0:
+            return "kb_indexing"
+        return None
 
     async def chunks(self, workspace_id: str, kb_id: str) -> AsyncIterator[Chunk] | None:
         """G1: the KB's chunks from its store, or `None` when its store (or

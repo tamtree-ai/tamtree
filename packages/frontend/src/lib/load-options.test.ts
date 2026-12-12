@@ -22,10 +22,13 @@ afterEach(() => {
 
 describe('load_options_method registry', () => {
   it('knowledge_bases offers each knowledge base by name', async () => {
+    const ready = { status: 'active', backing: 'vector_store', document_count: 3, chunk_count: 30 };
     mockFetch({
       items: [
-        { id: 'kb-1', name: 'Support docs' },
-        { id: 'kb-2', name: 'Policies' },
+        { id: 'kb-1', name: 'Support docs', ...ready },
+        // 5.3: one with nothing in it says so; a draft is not offered at all.
+        { id: 'kb-2', name: 'Policies', ...ready, document_count: 0, chunk_count: 0 },
+        { id: 'kb-3', name: 'Half set up', ...ready, status: 'draft' },
       ],
     });
 
@@ -33,7 +36,7 @@ describe('load_options_method registry', () => {
     expect(loader).toBeDefined();
     await expect(loader!()).resolves.toEqual([
       { value: 'kb-1', label: 'Support docs' },
-      { value: 'kb-2', label: 'Policies' },
+      { value: 'kb-2', label: 'Policies — no documents yet' },
     ]);
   });
 

@@ -30,7 +30,7 @@ import { Link } from 'react-router';
 import { CountChip, Label, LabelDefaultVariant, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Slider, Switch, noticeBox, Timestamp } from '../components/ui';
 import { FilterBuilder, type FilterMap } from '../components/knowledge/FilterBuilder';
 import { CLOUD_FUNCTION_CONNECTION_MENU, CLOUD_FUNCTION_CONNECTIONS } from '../lib/cloud-functions';
-import { listKnowledgeBases } from '../lib/knowledge';
+import { kbReadiness, listKnowledgeBases } from '../lib/knowledge';
 import { codeDigest } from '../lib/code';
 import { cn } from '../lib/utils';
 import { type CodeLanguage } from './CodeEditor';
@@ -836,8 +836,17 @@ function AppTierNotice() {
  *  makes the opposite choice and shows nothing until it knows. */
 function KnowledgeTargetNotice({ nodeType, kbId }: { nodeType: string; kbId: string | null }) {
   const bases = useQuery({ queryKey: ['knowledge-bases'], queryFn: listKnowledgeBases });
-  const name = bases.data?.items.find((kb) => kb.id === kbId)?.name;
+  const target = bases.data?.items.find((kb) => kb.id === kbId);
+  const name = target?.name;
   const writes = nodeType === 'tamtree.knowledge_upsert';
+  // 5.3: where the base stands, with its fix, when that is not "ready". A
+  // search step on an empty or indexing base finds little, and should say so
+  // before a run does.
+  const readiness = target ? kbReadiness(target) : null;
+  const notReady =
+    readiness && readiness.state !== 'ready' && !(writes && readiness.state === 'empty')
+      ? readiness
+      : null;
 
   return (
     <p className="rounded-btn bg-surface-2 px-3 py-2 text-sm text-ink-2">
@@ -852,6 +861,16 @@ function KnowledgeTargetNotice({ nodeType, kbId }: { nodeType: string; kbId: str
             {name}
           </Link>
           .
+          {notReady && (
+            <span className="mt-1 block text-warn-ink">
+              {notReady.label}.{' '}
+              {notReady.fix && (
+                <Link to={notReady.fix.href} className="font-semibold hover:underline">
+                  {notReady.fix.label}
+                </Link>
+              )}
+            </span>
+          )}
         </>
       ) : bases.isPending ? (
         `${writes ? 'Indexes into' : 'Searches'} the knowledge base below.`

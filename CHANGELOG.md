@@ -127,6 +127,14 @@ section as the GitHub Release notes (see `RELEASING.md`).
   the "whole knowledge base as context" mode, test-question drafting and the
   coming passage browser need. Plugin authors: `ClientCache` (contracts
   2.16.0) is the shared, bounded client cache.
+- **Everywhere a knowledge base is chosen, it says whether it is ready.**
+  The agent's knowledge picker, a workflow step's knowledge picker and the
+  step's own notice show when a base is a draft, has no storage, is empty, is
+  still indexing, has failed documents, or sits on a store that is not
+  answering, with a link to the fix. A draft or a base with no storage is
+  shown but cannot be chosen. A search that finds nothing because the base is
+  empty or still indexing now says so: agents are told "still indexing"
+  rather than "no matches".
 - **Workflow knowledge steps say what to fix.** A search step pointed at a
   knowledge base that is still a draft, has no store, is restricted, or was
   deleted now fails once with a sentence naming the base and what to do,

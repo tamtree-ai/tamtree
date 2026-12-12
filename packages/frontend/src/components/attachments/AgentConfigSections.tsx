@@ -48,7 +48,7 @@ import { NONE, type AgentFormState } from './agent-form';
 import type { useAttachmentCatalogs } from './useAttachmentCatalogs';
 import type { AgentEditor } from './useAgentEditor';
 import type { Agent } from '../../lib/agents';
-import { isUsable } from '../../lib/knowledge';
+import { kbReadiness } from '../../lib/knowledge';
 import { InstructionsEditor } from '../editor/InstructionsEditor';
 import { Disclosure, IconChip, Input, Label, Notice, RowAddButton, RowList, Section, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Switch } from '../ui';
 import {
@@ -157,10 +157,24 @@ export function AgentConfigSections({
     form.skill_version_ids,
     lookup((agent?.skills ?? []).map(skillItem)),
   );
+  // 5.3: an attached base that is not ready says so on its row, toned.
+  const readinessById = new Map(
+    (kbs.data?.items ?? []).map((kb) => [kb.id, kbReadiness(kb)] as const),
+  );
   const knowledgeRows = buildAttachmentItems(
     form.knowledge_base_ids,
     lookup((agent?.knowledge ?? []).map(knowledgeItem)),
-  );
+  ).map((item) => {
+    const readiness = readinessById.get(item.id);
+    if (!readiness || readiness.state === 'ready') return item;
+    return {
+      ...item,
+      badge: {
+        label: readiness.label,
+        tone: readiness.tone === 'danger' ? ('danger' as const) : ('warn' as const),
+      },
+    };
+  });
   // Advisory policies aren't on the loaded agent's D-AI4 summaries the way
   // tools/skills/knowledge are (policies were never part of that payload) —
   // the catalog itself is the only source of names, so the lookup skips the
@@ -197,12 +211,23 @@ export function AgentConfigSections({
           : 'Quarantined — cannot be attached',
   }));
 
-  // H3: a draft cannot be attached until its setup is finished.
-  const knowledgeOptions: PickerOption[] = (kbs.data?.items ?? []).filter(isUsable).map((kb) => ({
-    id: kb.id,
-    name: kb.name,
-    detail: kb.description || `${kb.document_count} documents`,
-  }));
+  // H3/5.3: a draft, or a base with no storage, cannot be attached — said
+  // on its row rather than hidden; one that is empty or indexing can be, and
+  // says so.
+  const knowledgeOptions: PickerOption[] = (kbs.data?.items ?? []).map((kb) => {
+    const readiness = kbReadiness(kb);
+    return {
+      id: kb.id,
+      name: kb.name,
+      detail: [
+        readiness.state === 'ready' ? null : readiness.label,
+        kb.description || `${kb.document_count} documents`,
+      ]
+        .filter(Boolean)
+        .join(' · '),
+      disabledReason: readiness.usable ? undefined : readiness.label,
+    };
+  });
 
   const policyOptions: PickerOption[] = advisoryPolicies.map((policy) => ({
     id: policy.id,
@@ -219,7 +244,9 @@ export function AgentConfigSections({
   const skillIcon = (item: AttachmentItem) => (
     <IconChip icon={BookOpen} tone={item.badge?.tone ?? 'neutral'} size={30} />
   );
-  const knowledgeIcon = () => <IconChip icon={Database} tone="neutral" size={30} />;
+  const knowledgeIcon = (item: AttachmentItem) => (
+    <IconChip icon={Database} tone={item.badge?.tone ?? 'neutral'} size={30} />
+  );
 
   const sections = (
     <div className="flex flex-col gap-5">
@@ -402,7 +429,7 @@ export function AgentConfigSections({
         onRemove={toggle('knowledge_base_ids')}
         icon={knowledgeIcon}
         headingIcon={Database}
-        available={kbs.data?.items.filter(isUsable).length}
+        available={kbs.data?.items.filter((kb) => kbReadiness(kb).usable).length}
       />
 
       <Section

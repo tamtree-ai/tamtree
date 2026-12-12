@@ -259,8 +259,99 @@ export interface KnowledgeDraftState {
 }
 
 /** Drafts are left out of everything that would use a knowledge base. */
-export function isUsable(kb: Pick<KnowledgeBase, 'status'>): boolean {
-  return kb.status !== 'draft';
+/** 5.3: where a knowledge base stands, as everything that offers one shows
+ *  it — the agent picker, a workflow step's picker, the step's notice. */
+export type KbReadinessState =
+  | 'draft'
+  | 'unbound'
+  | 'store_unhealthy'
+  | 'empty'
+  | 'indexing'
+  | 'failed'
+  | 'ready';
+
+export interface KbReadiness {
+  state: KbReadinessState;
+  /** A short phrase: "Indexing 3 documents", "2 failed". */
+  label: string;
+  tone: 'good' | 'warn' | 'danger' | 'neutral';
+  /** Whether it can be chosen at all. A draft or a base with no storage
+   *  refuses every search; the rest search what they have. */
+  usable: boolean;
+  /** Where the fix is. */
+  fix: { label: string; href: string } | null;
+}
+
+type ReadinessInput = Pick<KnowledgeBase, 'id' | 'status' | 'backing'> &
+  Partial<
+    Pick<
+      KnowledgeBase,
+      'document_count' | 'active_document_count' | 'error_document_count' | 'chunk_count'
+    >
+  >;
+
+export function kbReadiness(kb: ReadinessInput, storeHealth?: string | null): KbReadiness {
+  const page = `/knowledge/${kb.id}`;
+  const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
+  if (kb.status === 'draft')
+    return {
+      state: 'draft',
+      label: 'Draft — not set up yet',
+      tone: 'neutral',
+      usable: false,
+      fix: { label: 'Finish setting it up', href: page },
+    };
+  if (kb.backing === null)
+    return {
+      state: 'unbound',
+      label: 'No storage chosen',
+      tone: 'warn',
+      usable: false,
+      fix: { label: 'Choose where it lives', href: `${page}?tab=settings` },
+    };
+  if (storeHealth === 'open')
+    return {
+      state: 'store_unhealthy',
+      label: 'Its store isn’t answering',
+      tone: 'danger',
+      usable: true,
+      fix: { label: 'Check the connection', href: '/settings/vector-stores' },
+    };
+  const documents = kb.document_count ?? 0;
+  const active = kb.active_document_count ?? 0;
+  const failed = kb.error_document_count ?? 0;
+  if (documents === 0)
+    return {
+      state: 'empty',
+      label: 'No documents yet',
+      tone: 'warn',
+      usable: true,
+      fix: { label: 'Add documents', href: page },
+    };
+  if (active > 0 && (kb.chunk_count ?? 0) === 0)
+    return {
+      state: 'indexing',
+      label: `Indexing ${plural(active, 'document')}`,
+      tone: 'warn',
+      usable: true,
+      fix: { label: 'See progress', href: page },
+    };
+  if (failed > 0)
+    return {
+      state: 'failed',
+      label: `${failed} failed`,
+      tone: 'warn',
+      usable: true,
+      fix: { label: 'See what failed', href: page },
+    };
+  return { state: 'ready', label: 'Ready', tone: 'good', usable: true, fix: null };
+}
+
+/** 5.3: a knowledge base as a picker row: its name, and where it stands when
+ *  that is not "ready", so an empty or indexing base is chosen knowingly. */
+export function kbOptionLabel(kb: ReadinessInput & { name: string }): string {
+  const readiness = kbReadiness(kb);
+  return readiness.state === 'ready' ? kb.name : `${kb.name} — ${readiness.label.toLowerCase()}`;
 }
 
 

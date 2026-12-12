@@ -162,13 +162,24 @@ class KnowledgeSearchRuntime:
         # the results may be incomplete instead of presenting them as the whole.
         if result.used.degradations:
             output["degraded"] = list(result.used.degradations)
-            output["note"] = (
-                "Some of the knowledge search could not run; these results may be incomplete."
-            )
+            output["note"] = _degraded_note(result.used.degradations)
         return ToolResult(ok=True, output=output, error=None, duration_ms=_elapsed_ms(start))
 
     def _fail(self, message: str, start: float) -> ToolResult:
         return ToolResult(ok=False, output=None, error=message, duration_ms=_elapsed_ms(start))
+
+
+def _degraded_note(degradations: list[str]) -> str:
+    """What the model is told when a search ran short (B3), or found nothing
+    because the base itself is not ready (5.3), in words it can pass on."""
+    if "kb_empty" in degradations:
+        return "This knowledge base has no documents yet, so there was nothing to search."
+    if "kb_indexing" in degradations:
+        return (
+            "This knowledge base is still indexing its documents; nothing is searchable yet."
+            " Say so, and suggest trying again shortly."
+        )
+    return "Some of the knowledge search could not run; these results may be incomplete."
 
 
 def _allowlist_refusal(tool: ToolSpec, kb_id: str) -> str | None:

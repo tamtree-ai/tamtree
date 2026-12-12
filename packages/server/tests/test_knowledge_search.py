@@ -660,3 +660,42 @@ async def test_an_unreachable_store_is_a_tool_error_the_agent_can_relay(
     )
     assert not result.ok
     assert "unreachable" in (result.error or "")
+
+
+async def test_an_agent_is_told_the_base_is_still_indexing_not_that_nothing_matched(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    """5.3: a base whose documents are on their way answers nothing yet, and
+    the model is told why, in words it can pass on."""
+    ws, _kb = await _seed_and_ingest(admin_engine, engine_role_engine, registry)
+    kb = str(uuid.uuid4())
+    backing = await memory_kb_columns(admin_engine, ws)
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text(
+                "INSERT INTO knowledge_bases (id, workspace_id, name, embed_profile,"
+                " backing, vector_store, vector_store_connection_id)"
+                " VALUES (:id, :ws, 'Indexing', 'fake',"
+                " :backing, :vector_store, :vector_store_connection_id)"
+            ),
+            {"id": kb, "ws": ws, **backing},
+        )
+        await conn.execute(
+            text(
+                "INSERT INTO kb_documents (id, workspace_id, kb_id, source_kind, status)"
+                " VALUES (:id, :ws, :kb, 'url', 'ingesting')"
+            ),
+            {"id": str(uuid.uuid4()), "ws": ws, "kb": kb},
+        )
+    result = await _runtime(engine_role_engine, registry).execute(
+        _SPEC,
+        {"kb_id": kb, "query": "banana", "mode": "keyword"},
+        workspace_id=ws,
+        idempotency_key=None,
+        limits=_LIMITS,
+    )
+    assert result.ok, result.error
+    assert result.output is not None
+    assert result.output["chunks"] == []
+    assert result.output["degraded"] == ["kb_indexing"]
+    assert "still indexing" in result.output["note"]

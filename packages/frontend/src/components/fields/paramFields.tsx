@@ -24,7 +24,7 @@ import { CONTROL_CLASS, toText } from '../../editor/controls';
 import type { ParamField } from '../../editor/types';
 import { listCredentialTypes, listCredentials, oauthAuthorizeUrl } from '../../lib/credentials';
 import { loadParamOptions } from '../../lib/extensions';
-import { isUsable, listKnowledgeBases } from '../../lib/knowledge';
+import { kbOptionLabel, kbReadiness, listKnowledgeBases } from '../../lib/knowledge';
 import { cn } from '../../lib/utils';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui';
 import { ConnectionStatus } from './ConnectionStatus';
@@ -79,8 +79,10 @@ export const LOAD_OPTIONS_METHODS: Record<string, LoadOptionsFn> = {
   // `load_options` spec, which exists to call a *vendor's* API.
   listKnowledgeBases: async () =>
     (await listKnowledgeBases()).items
-      .filter(isUsable) // H3: drafts are not offered to workflows
-      .map((kb) => ({ value: kb.id, label: kb.name })),
+      // H3/5.3: drafts and bases with no storage are not offered to workflows;
+      // the rest say where they stand.
+      .filter((kb) => kbReadiness(kb).usable)
+      .map((kb) => ({ value: kb.id, label: kbOptionLabel(kb) })),
   // P9.3: the P6.2 `tamtree.retrieve` node asks for `knowledge_bases`, a name
   // nothing ever registered — so its picker sat on "Loading choices…"
   // permanently, in the very palette group this task assembles. Registered as
@@ -90,8 +92,10 @@ export const LOAD_OPTIONS_METHODS: Record<string, LoadOptionsFn> = {
   // the loading placeholder, which is the case that revert was about.
   knowledge_bases: async () =>
     (await listKnowledgeBases()).items
-      .filter(isUsable) // H3: drafts are not offered to workflows
-      .map((kb) => ({ value: kb.id, label: kb.name })),
+      // H3/5.3: drafts and bases with no storage are not offered to workflows;
+      // the rest say where they stand.
+      .filter((kb) => kbReadiness(kb).usable)
+      .map((kb) => ({ value: kb.id, label: kbOptionLabel(kb) })),
 };
 
 export function loadOptionsMethod(name: string | null | undefined): LoadOptionsFn | undefined {

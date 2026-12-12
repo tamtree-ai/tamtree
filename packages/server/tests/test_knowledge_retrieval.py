@@ -1324,5 +1324,30 @@ async def test_a_step_on_a_draft_or_unbound_base_is_told_the_fix(
     unbound = await _seed_kb(
         admin_engine, ws, backing=None, vector_store="", vector_store_connection_id=None
     )
-    with pytest.raises(NodeConfigurationError, match="Bind .* to a vector store"):
+    with pytest.raises(NodeConfigurationError, match=r"Bind .* to a vector store"):
         await retriever.search(ws, unbound, "leave")
+
+
+async def test_an_empty_search_says_when_the_base_is_empty_or_still_indexing(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    """5.3: "no matches" on a base with nothing in it, or nothing searchable
+    yet, is a fact about the base, and `used` says which."""
+    ws = await _seed_workspace(admin_engine)
+    kb = await _seed_kb(admin_engine, ws)
+    service = _service(engine_role_engine, registry)
+
+    empty = await service.search(ws, kb, "anything", mode="keyword")
+    assert "kb_empty" in empty.used.degradations
+
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text(
+                "INSERT INTO kb_documents (id, workspace_id, kb_id, source_kind, uri, status)"
+                " VALUES (:id, :ws, :kb, 'url', 'https://example.com', 'pending')"
+            ),
+            {"id": str(uuid.uuid4()), "ws": ws, "kb": kb},
+        )
+    indexing = await service.search(ws, kb, "anything", mode="keyword")
+    assert "kb_indexing" in indexing.used.degradations
+    assert "kb_empty" not in indexing.used.degradations

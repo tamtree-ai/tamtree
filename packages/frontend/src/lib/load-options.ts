@@ -15,13 +15,15 @@ import { LOAD_OPTIONS_METHODS } from '../components/fields/paramFields';
 import { listApps } from './apps';
 import { listDigests } from './flows';
 import { detectorCopy, listGuardrails } from './guardrails';
-import { isUsable, listKnowledgeBases } from './knowledge';
+import { kbOptionLabel, kbReadiness, listKnowledgeBases } from './knowledge';
 
 /** `Search Knowledge`'s knowledge-base picker. */
 LOAD_OPTIONS_METHODS.knowledge_bases = async () => {
   const { items } = await listKnowledgeBases();
   // H3: a draft is not finished, and nothing may use it.
-  return items.filter(isUsable).map((kb) => ({ value: kb.id, label: kb.name }));
+  return items
+    .filter((kb) => kbReadiness(kb).usable)
+    .map((kb) => ({ value: kb.id, label: kbOptionLabel(kb) }));
 };
 
 /**

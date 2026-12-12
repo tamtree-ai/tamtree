@@ -26,7 +26,7 @@ import { Fragment, useState } from 'react';
 
 import {
   distanceMetricLabel,
-  isUsable,
+  kbReadiness,
   listKnowledgeBases,
   searchKnowledgeBase,
   NEIGHBOR_RADII,
@@ -383,7 +383,7 @@ export function SearchPlayground({
   names.set(kb.id, kb.name);
   const nameOf = (kbId: string) => names.get(kbId) ?? 'Another knowledge base';
   const searchable = (others.data?.items ?? []).filter(
-    (base) => base.id !== kb.id && base.backing !== null && isUsable(base),
+    (base) => base.id !== kb.id && kbReadiness(base).usable,
   );
 
   // 4.5: only what was changed is sent. Everything else is the base's own

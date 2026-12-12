@@ -1,0 +1,125 @@
+/**
+ * Knowledge indexing 4.6: "Answer with…" — what an agent would say from this
+ * search.
+ *
+ * The Test tab shows which passages a question finds; this shows what a model
+ * makes of them. The same search runs again with a chat model of the editor's
+ * choosing, its passages numbered as an agent is shown them, and the answer
+ * comes back citing them as [n]. Each citation names its passage, so a wrong
+ * answer can be traced to the passage it came from, or to the one that
+ * should have been found and wasn't. Editors only: it spends model tokens.
+ */
+
+import { useMutation, useQuery } from '@tanstack/react-query';
+import { Fragment, useState } from 'react';
+
+import { ApiError } from '../../lib/api';
+import { answerFromKnowledgeBase, type KnowledgeSearchRequest } from '../../lib/knowledge';
+import { listModelProfiles } from '../../lib/models';
+import { ProfileSelect } from '../models/ProfileSelect';
+import { Button, noticeBox, noticeInk } from '../ui';
+
+const CITATION = /\[(\d+)\]/g;
+
+/** The answer's text with each `[n]` it cites marked, and any number that
+ *  names no passage left as written. */
+function Cited({ text, known }: { text: string; known: Set<number> }) {
+  const parts: React.ReactNode[] = [];
+  let last = 0;
+  for (const match of text.matchAll(CITATION)) {
+    const n = Number(match[1]);
+    const at = match.index ?? 0;
+    parts.push(text.slice(last, at));
+    parts.push(
+      known.has(n) ? (
+        <sup key={`${at}-${n}`} className="font-semibold text-brand-ink">
+          [{n}]
+        </sup>
+      ) : (
+        match[0]
+      ),
+    );
+    last = at + match[0].length;
+  }
+  parts.push(text.slice(last));
+  return (
+    <p className="whitespace-pre-wrap text-sm text-ink">
+      {parts.map((part, index) => (
+        <Fragment key={index}>{part}</Fragment>
+      ))}
+    </p>
+  );
+}
+
+export function AnswerPreview({
+  kbId,
+  request,
+}: {
+  kbId: string;
+  /** The search as the playground would run it now. */
+  request: () => KnowledgeSearchRequest;
+}) {
+  const [profile, setProfile] = useState('');
+  const models = useQuery({ queryKey: ['models'], queryFn: listModelProfiles });
+  const answer = useMutation({
+    mutationFn: () => answerFromKnowledgeBase(kbId, { ...request(), profile }),
+  });
+  const known = new Set((answer.data?.citations ?? []).map((citation) => citation.n));
+
+  return (
+    <section className="mt-4 flex flex-col gap-2 rounded border border-line-2 bg-nested p-3">
+      <h3 className="text-sm font-semibold text-ink">Answer with a model</h3>
+      <p className="text-xs text-ink-3">
+        What an agent would answer from these passages, citing them as it would.
+      </p>
+      <div className="flex flex-wrap items-center gap-2">
+        <ProfileSelect
+          value={profile}
+          onChange={setProfile}
+          profiles={models.data?.items}
+          modality="chat"
+          empty={{ label: 'Workspace default', isWorkspaceDefault: true }}
+          ariaLabel="Answer with"
+          className="w-64"
+        />
+        <Button
+          variant="secondary"
+          disabled={answer.isPending}
+          onClick={() => answer.mutate()}
+        >
+          {answer.isPending ? 'Answering…' : 'Answer'}
+        </Button>
+      </div>
+      {answer.isError && (
+        <p className={`rounded p-2 text-sm ${noticeBox('error')} ${noticeInk('error')}`} role="alert">
+          {answer.error instanceof ApiError && answer.error.message
+            ? answer.error.message
+            : 'Couldn’t get an answer.'}
+        </p>
+      )}
+      {answer.data && (
+        <div className="flex flex-col gap-2" data-testid="answer">
+          <Cited text={answer.data.answer} known={known} />
+          {answer.data.citations.length > 0 && (
+            <ol className="flex flex-col gap-1.5 border-t border-line-2 pt-2">
+              {answer.data.citations.map((citation) => (
+                <li key={citation.n} className="text-xs text-ink-2">
+                  <span className="font-semibold text-ink">[{citation.n}]</span>{' '}
+                  {citation.document_title || 'Untitled document'}
+                  <span className="block line-clamp-2 text-ink-3">{citation.text}</span>
+                </li>
+              ))}
+            </ol>
+          )}
+          <p className="text-xs text-ink-3">
+            From {answer.data.passages} passage{answer.data.passages === 1 ? '' : 's'}
+            {answer.data.citations.length === 0 && answer.data.passages > 0
+              ? '; the answer cites none of them'
+              : ''}
+            .
+          </p>
+        </div>
+      )}
+    </section>
+  );
+}

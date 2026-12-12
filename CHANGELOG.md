@@ -127,6 +127,24 @@ section as the GitHub Release notes (see `RELEASING.md`).
   the "whole knowledge base as context" mode, test-question drafting and the
   coming passage browser need. Plugin authors: `ClientCache` (contracts
   2.16.0) is the shared, bounded client cache.
+- **See how documents are split before changing it.** Settings › Splitting
+  has a preview. Pick an uploaded document, or a sample file, and see the
+  pieces the current settings make, with their sizes, headings and pages,
+  before anything is indexed or rebuilt. Adds
+  `POST /api/knowledge-bases/{kb_id}/split-preview`.
+- **The Test tab can do what agents do, and answer.** Turn question rewrites
+  off, search in up to five rounds, or pack the results into a token budget.
+  "Answer with a model" writes the answer an agent would give from the
+  passages found, citing them by number. Recent questions are one click
+  away. Settings › Pipeline lets you choose the model question rewrites use.
+  Adds `POST /api/knowledge-bases/{kb_id}/answer` (editors).
+- **Test questions.** Save the questions a knowledge base should keep
+  answering, each with the document that should come back. You can also draft
+  some from its own passages and keep the good ones. Run the set to see how
+  often that document is the top result and how often it is in the top k.
+  Compare against a second configuration, such as keywords only or re-ranking
+  off. Only the question and the expected document are stored. Adds migration
+  `1796400000` and `…/test-questions` routes.
 - **Settings › Vector stores.** One page for every vector-store connection
   in the workspace: its store, whether it is answering (with Check now), which
   knowledge bases keep something in it, and edit and delete. A connection that

@@ -38,11 +38,13 @@ import {
   type SearchChunk,
   type SearchStageTrace,
   type SearchUsedConfig,
+  type KnowledgeSearchRequest,
 } from '../../lib/knowledge';
 import { ApiError } from '../../lib/api';
 import { safeHref } from '../../lib/safe-href';
 import { cn } from '../../lib/utils';
 import { degradedNotice } from '../../lib/vectorStores';
+import { AnswerPreview } from './AnswerPreview';
 import { FilterBuilder, type FilterMap } from './FilterBuilder';
 import { Badge, Button, Input, Label, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Slider } from '../ui';
 
@@ -359,6 +361,13 @@ export function SearchPlayground({
       return next;
     });
   const [explain, setExplain] = useState(false);
+  // 4.6: what agents' searches can also do — rewrite the question first, go
+  // round more than once, pack the results for a context — tried here.
+  const [rewrites, setRewrites] = useState<'configured' | 'off'>('configured');
+  const [rounds, setRounds] = useState(1);
+  const [budget, setBudget] = useState('');
+  // 4.7: the questions asked here lately, per knowledge base, on this device.
+  const [recent, setRecent] = useState<string[]>(() => readRecent(kb.id));
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   // F3: other knowledge bases to search with this one, as one ranked list —
   // what an agent with several attached bases sees.
@@ -377,32 +386,36 @@ export function SearchPlayground({
     (base) => base.id !== kb.id && base.backing !== null && isUsable(base),
   );
 
+  // 4.5: only what was changed is sent. Everything else is the base's own
+  // setting, resolved by the server exactly as for an agent — including the
+  // query pipeline, which a request that names every knob would bypass.
+  const request = (): KnowledgeSearchRequest => ({
+    query: query.trim(),
+    ...(tuning.mode !== undefined && { mode: tuning.mode }),
+    ...(tuning.k !== undefined && { k: tuning.k }),
+    ...(tuning.threshold !== undefined &&
+      (tuning.threshold === null ? { no_floor: true } : { threshold: tuning.threshold })),
+    // Only hybrid fuses two lists, so a balance in any other mode would be
+    // a setting with nowhere to apply.
+    ...(tuning.alpha !== undefined && mode === 'hybrid' && { alpha: tuning.alpha }),
+    ...(tuning.radius !== undefined && { neighbor_radius: tuning.radius }),
+    // Replace, not merge: the sidebar shows the whole filter set, so that
+    // set is what runs. Merging would put back a key just removed.
+    ...(tuning.filters !== undefined && {
+      filters: tuning.filters,
+      filters_mode: 'replace' as const,
+    }),
+    ...(tuning.rerank !== undefined && { rerank: tuning.rerank }),
+    ...(rewrites === 'off' && { transforms: [] }),
+    ...(rounds > 1 && { max_rounds: rounds }),
+    ...(Number(budget) > 0 && { token_budget: Math.round(Number(budget)) }),
+    explain,
+    also_search: alsoSearch.length > 0 ? alsoSearch : undefined,
+    principal: principal.trim() || undefined,
+  });
   const search = useMutation({
-    // 4.5: only what was changed is sent. Everything else is the base's own
-    // setting, resolved by the server exactly as for an agent — including the
-    // query pipeline, which a request that names every knob would bypass.
-    mutationFn: () =>
-      searchKnowledgeBase(kb.id, {
-        query: query.trim(),
-        ...(tuning.mode !== undefined && { mode: tuning.mode }),
-        ...(tuning.k !== undefined && { k: tuning.k }),
-        ...(tuning.threshold !== undefined &&
-          (tuning.threshold === null ? { no_floor: true } : { threshold: tuning.threshold })),
-        // Only hybrid fuses two lists, so a balance in any other mode would be
-        // a setting with nowhere to apply.
-        ...(tuning.alpha !== undefined && mode === 'hybrid' && { alpha: tuning.alpha }),
-        ...(tuning.radius !== undefined && { neighbor_radius: tuning.radius }),
-        // Replace, not merge: the sidebar shows the whole filter set, so that
-        // set is what runs. Merging would put back a key just removed.
-        ...(tuning.filters !== undefined && {
-          filters: tuning.filters,
-          filters_mode: 'replace' as const,
-        }),
-        ...(tuning.rerank !== undefined && { rerank: tuning.rerank }),
-        explain,
-        also_search: alsoSearch.length > 0 ? alsoSearch : undefined,
-        principal: principal.trim() || undefined,
-      }),
+    mutationFn: () => searchKnowledgeBase(kb.id, request()),
+    onSuccess: () => setRecent(rememberRecent(kb.id, query.trim())),
   });
   const federated = alsoSearch.length > 0;
 
@@ -452,6 +465,22 @@ export function SearchPlayground({
               {search.isPending ? 'Searching…' : 'Search'}
             </Button>
           </div>
+          {recent.length > 0 && (
+            <div className="mt-2 flex flex-wrap items-center gap-1.5" aria-label="Recent questions">
+              <span className="text-xs text-ink-3">Recent:</span>
+              {recent.map((asked) => (
+                <button
+                  key={asked}
+                  type="button"
+                  className="max-w-[16rem] truncate rounded-full border border-line-2 px-2 py-0.5 text-xs text-ink-2 hover:border-line-strong"
+                  title={asked}
+                  onClick={() => setQuery(asked)}
+                >
+                  {asked}
+                </button>
+              ))}
+            </div>
+          )}
 
           {kb.restricted && !canManage && (
             <p className="mt-2 text-xs text-ink-3">
@@ -572,6 +601,9 @@ export function SearchPlayground({
                 </p>
               )}
               <UsedSummary used={search.data.used} nameOf={nameOf} />
+              {canManage && matches.length > 0 && !federated && (
+                <AnswerPreview kbId={kb.id} request={request} />
+              )}
             </div>
           )}
         </section>
@@ -757,6 +789,49 @@ export function SearchPlayground({
             Re-rank the results
           </label>
 
+          {/* 4.6: what agents' searches can do beyond the ranking itself. */}
+          <div className="flex flex-col gap-1">
+            <span className="text-xs font-medium text-ink-2">Question rewrites</span>
+            <Select value={rewrites} onValueChange={(value) => setRewrites(value as 'configured' | 'off')}>
+              <SelectTrigger aria-label="Question rewrites">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="configured">As configured</SelectItem>
+                <SelectItem value="off">Off: search the question as asked</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="flex flex-col gap-1">
+            <span className="text-xs font-medium text-ink-2">Deep search</span>
+            <Select value={String(rounds)} onValueChange={(value) => setRounds(Number(value))}>
+              <SelectTrigger aria-label="Deep search">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="1">One search</SelectItem>
+                {[2, 3, 4, 5].map((n) => (
+                  <SelectItem key={n} value={String(n)}>
+                    Up to {n} rounds
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="flex flex-col gap-1">
+            <span className="text-xs font-medium text-ink-2">Pack for a context of</span>
+            <Input
+              aria-label="Token budget"
+              inputMode="numeric"
+              placeholder="No limit (tokens)"
+              value={budget}
+              onChange={(event) => setBudget(event.target.value.replace(/[^0-9]/g, ''))}
+            />
+            <p className="text-xs text-ink-3">
+              Keeps what fits, in the order an agent would read it.
+            </p>
+          </div>
+
           <label className="flex items-center gap-2 text-xs text-ink-2">
             <input
               type="checkbox"
@@ -872,4 +947,33 @@ function EmptyReason({
       {reason}
     </p>
   );
+}
+
+const RECENT_MAX = 8;
+
+function recentKey(kbId: string): string {
+  return `tamtree.kb.${kbId}.recent-questions`;
+}
+
+/** 4.7: recent questions, newest first. A corrupt or missing entry is none. */
+export function readRecent(kbId: string): string[] {
+  try {
+    const raw = JSON.parse(window.localStorage.getItem(recentKey(kbId)) ?? '[]') as unknown;
+    return Array.isArray(raw) ? raw.filter((entry) => typeof entry === 'string').slice(0, RECENT_MAX) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function rememberRecent(kbId: string, question: string): string[] {
+  const next = [question, ...readRecent(kbId).filter((entry) => entry !== question)].slice(
+    0,
+    RECENT_MAX,
+  );
+  try {
+    window.localStorage.setItem(recentKey(kbId), JSON.stringify(next));
+  } catch {
+    // A full or blocked store only means no history on this device.
+  }
+  return next;
 }

@@ -568,6 +568,12 @@ export interface KnowledgeSearchRequest {
   also_search?: string[];
   /** G2: search as this end user — what a restricted base would show them. */
   principal?: string;
+  /** 4.6: question rewrites to run instead of the base's own; `[]` for none. */
+  transforms?: string[];
+  /** 4.6: above 1, a deep search of up to this many rounds. */
+  max_rounds?: number;
+  /** 4.6: pack the results for a context of this many tokens. */
+  token_budget?: number;
 }
 
 export interface SearchChunk {
@@ -813,6 +819,108 @@ export const reindexKnowledgeBase = (kbId: string) =>
 /** B5/3.4: is the store this KB lives in answering? The header's chip. */
 export const checkKnowledgeBaseHealth = (kbId: string) =>
   api<StoreHealthCheck>(`/api/knowledge-bases/${kbId}/health`, { method: 'POST' });
+
+/** 4.6: an answer written from a search, citing its passages as [n]. */
+export interface KnowledgeAnswer {
+  answer: string;
+  citations: {
+    n: number;
+    chunk_id: string;
+    document_id: string;
+    document_title: string;
+    text: string;
+  }[];
+  passages: number;
+  search: KnowledgeSearchResult;
+}
+
+export const answerFromKnowledgeBase = (
+  kbId: string,
+  body: KnowledgeSearchRequest & { profile?: string },
+) => api<KnowledgeAnswer>(`/api/knowledge-bases/${kbId}/answer`, { method: 'POST', body });
+
+/** 4.4: how a document would be cut into pieces, without indexing it. */
+export interface SplitPreview {
+  pieces: {
+    ord: number;
+    text: string;
+    tokens: number;
+    headings_path: string[];
+    page: number | null;
+  }[];
+  total_pieces: number;
+  total_tokens: number;
+  strategy: string;
+  target_tokens: number;
+  overlap_pct: number;
+  warnings: string[];
+}
+
+export interface SplitPreviewRequest {
+  document_id?: string;
+  text?: string;
+  content_base64?: string;
+  filename?: string;
+  mime_type?: string;
+  chunk_strategy?: string;
+  chunk_target_tokens?: number;
+  chunk_overlap_pct?: number;
+}
+
+export const previewSplitting = (kbId: string, body: SplitPreviewRequest) =>
+  api<SplitPreview>(`/api/knowledge-bases/${kbId}/split-preview`, { method: 'POST', body });
+
+/** 4.7: a question this base should keep answering, and what should answer it. */
+export interface TestQuestion {
+  id: string;
+  question: string;
+  expected_document_id: string | null;
+  expected_document_title: string;
+  created_at: string;
+}
+
+export interface TestRunConfig {
+  label: string;
+  mode?: string;
+  k?: number;
+  alpha?: number;
+  rerank?: boolean;
+  threshold?: number;
+  no_floor?: boolean;
+}
+
+export interface TestRun {
+  label: string;
+  k: number;
+  scored: number;
+  hit_rate: number | null;
+  recall_at_k: number | null;
+  results: { question_id: string; rank: number | null }[];
+}
+
+export const listTestQuestions = (kbId: string) =>
+  api<{ items: TestQuestion[] }>(`/api/knowledge-bases/${kbId}/test-questions`);
+
+export const addTestQuestion = (
+  kbId: string,
+  body: { question: string; expected_document_id: string | null },
+) => api<TestQuestion>(`/api/knowledge-bases/${kbId}/test-questions`, { method: 'POST', body });
+
+export const deleteTestQuestion = (kbId: string, questionId: string) =>
+  api<void>(`/api/knowledge-bases/${kbId}/test-questions/${questionId}`, { method: 'DELETE' });
+
+export const runTestQuestions = (kbId: string, configs: TestRunConfig[]) =>
+  api<{ runs: TestRun[] }>(`/api/knowledge-bases/${kbId}/test-questions/run`, {
+    method: 'POST',
+    body: { configs },
+  });
+
+/** G1/4.7: drafted questions, one per sampled passage, to review and keep. */
+export const draftTestQuestions = (kbId: string, count = 5) =>
+  api<{ cases: { name: string; input: string; source_document_id: string }[] }>(
+    `/api/knowledge-bases/${kbId}/golden-set`,
+    { method: 'POST', body: { count } },
+  );
 
 /** 2.3: what a rebuild on the KB's saved settings would do. */
 export const getRebuildPreflight = (kbId: string) =>

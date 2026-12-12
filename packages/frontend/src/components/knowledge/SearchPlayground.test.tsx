@@ -10,7 +10,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { KnowledgeBase, KnowledgeSearchResult, SearchChunk } from '../../lib/knowledge';
-import { SearchPlayground } from './SearchPlayground';
+import { readRecent, rememberRecent, SearchPlayground } from './SearchPlayground';
 
 const KB_ID = '01980000-0000-7000-8000-000000000001';
 
@@ -644,5 +644,28 @@ describe('SearchPlayground — restricted bases (knowledge-plugins G2)', () => {
     await runSearch();
     fireEvent.click(await screen.findByRole('button', { name: 'Open in document' }));
     expect(openDocumentMock).toHaveBeenCalledWith('doc-7', 'hit');
+  });
+
+  it('sends a token budget, and remembers the question for next time (4.6, 4.7)', async () => {
+    window.localStorage.clear();
+    searchMock.mockResolvedValue(result());
+    renderPlayground();
+    fireEvent.change(screen.getByLabelText('Token budget'), { target: { value: '4000' } });
+    await runSearch('refund window');
+    expect(searchMock.mock.calls[0][1]).toMatchObject({ token_budget: 4000 });
+    expect(searchMock.mock.calls[0][1].transforms).toBeUndefined();
+    expect(searchMock.mock.calls[0][1].max_rounds).toBeUndefined();
+    const recent = await screen.findByRole('button', { name: 'refund window' });
+    expect(recent.closest('[aria-label="Recent questions"]')).not.toBeNull();
+    expect(readRecent(kb().id)).toEqual(['refund window']);
+  });
+
+  it('keeps recent questions newest first, once each, and survives a bad store', () => {
+    window.localStorage.clear();
+    rememberRecent('kb-x', 'a');
+    rememberRecent('kb-x', 'b');
+    expect(rememberRecent('kb-x', 'a')).toEqual(['a', 'b']);
+    window.localStorage.setItem('tamtree.kb.kb-x.recent-questions', '{not json');
+    expect(readRecent('kb-x')).toEqual([]);
   });
 });

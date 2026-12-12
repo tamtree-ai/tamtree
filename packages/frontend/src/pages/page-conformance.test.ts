@@ -432,6 +432,8 @@ const ALLOW: Record<string, string[]> = {
     'src/components/attachments/PickerDialog.tsx',
     'src/components/knowledge/ExtensionConfigForm.tsx',
     'src/components/knowledge/SearchPlayground.tsx',
+    // A hidden file picker behind the splitting preview's Choose file (4.4).
+    'src/components/knowledge/SplitPreview.tsx',
     'src/components/skills/SkillImportDialog.tsx',
     'src/components/templates/ImportSourceDialog.tsx',
     'src/components/upload/Dropzone.tsx',

@@ -136,6 +136,14 @@ describe('PipelineSettings (knowledge-plugins F2)', () => {
     expect(last(seen).query.transforms.map((t) => t.name)).toEqual(['condense', 'multi_query']);
   });
 
+  it('asks which model the rewrites use once one is on (4.6)', async () => {
+    mount();
+    await screen.findByLabelText('Condense');
+    expect(screen.queryByLabelText('Model for question rewrites')).toBeNull();
+    fireEvent.click(screen.getByLabelText('Condense'));
+    expect(await screen.findByText('Model for question rewrites')).toBeTruthy();
+  });
+
   it('says what the store cannot do', async () => {
     mount();
     expect(await screen.findByTestId('store-features')).toHaveTextContent(

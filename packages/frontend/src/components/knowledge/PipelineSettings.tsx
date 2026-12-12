@@ -17,6 +17,7 @@ import { useQuery } from '@tanstack/react-query';
 import { ArrowDown, ArrowUp, X } from 'lucide-react';
 
 import { listExtensions, type Extension, type ExtensionFamily } from '../../lib/extensions';
+import { listModelProfiles } from '../../lib/models';
 import type {
   KnowledgeBase,
   KnowledgePipeline,
@@ -24,6 +25,7 @@ import type {
   KnowledgeQueryPipeline,
 } from '../../lib/knowledge';
 import { cn } from '../../lib/utils';
+import { ProfileSelect } from '../models/ProfileSelect';
 import { ExtensionConfigForm } from './ExtensionConfigForm';
 import {
   Checkbox,
@@ -268,6 +270,7 @@ function QueryStages({
   onChange: (query: KnowledgeQueryPipeline) => void;
 }) {
   const on = new Set(query.transforms.map((t) => t.name));
+  const models = useQuery({ queryKey: ['models'], queryFn: listModelProfiles });
   // `condense` rewrites the question the others then vary, so it runs first
   // whatever order it was ticked in.
   const ordered = (names: string[]) =>
@@ -304,6 +307,24 @@ function QueryStages({
               }}
             />
           ))}
+        </div>
+      )}
+      {query.transforms.length > 0 && (
+        // 4.6: the chat model the rewrites call, which was stored and used
+        // but could not be chosen here.
+        <div className="flex max-w-xs flex-col gap-1.5">
+          <Label htmlFor={`${idPrefix}-rewrite-model`}>Model for question rewrites</Label>
+          <ProfileSelect
+            id={`${idPrefix}-rewrite-model`}
+            value={query.profile}
+            onChange={(profile) => onChange({ ...query, profile })}
+            profiles={models.data?.items}
+            modality="chat"
+            empty={{ label: 'Workspace default', isWorkspaceDefault: true }}
+          />
+          <p className="text-xs text-ink-3">
+            Each rewrite is a call to this model, billed as this knowledge base’s searches.
+          </p>
         </div>
       )}
       <div className="flex max-w-xs flex-col gap-1.5">

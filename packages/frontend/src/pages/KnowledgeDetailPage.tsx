@@ -14,6 +14,8 @@ import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-r
 import { DocumentDrawer } from '../components/knowledge/DocumentDrawer';
 import { RebuildBanner } from '../components/knowledge/RebuildBanner';
 import { RebuildDialog } from '../components/knowledge/RebuildDialog';
+import { SplitPreview } from '../components/knowledge/SplitPreview';
+import { TestSetPanel } from '../components/knowledge/TestSetPanel';
 import { SearchPlayground } from '../components/knowledge/SearchPlayground';
 import { FilterBuilder, type FilterMap } from '../components/knowledge/FilterBuilder';
 import {
@@ -1324,6 +1326,8 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
                 toast('Copied to the settings. Save to make agents use them.', 'success');
               }}
             />
+            {/* 4.7: questions it should keep answering, and how well it does. */}
+            <TestSetPanel kbId={kb.id} documents={docs} canManage={canManage} />
           </TabsContent>
 
           <TabsContent value="settings">
@@ -1370,6 +1374,26 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
                   description="How documents are cut into pieces before indexing. Applies the next time each document is re-read — use Rebuild index (in the ⋯ menu) to apply it to everything already here."
                 >
                   <SplitSettings kb={kb} draft={draft} onChange={edit} />
+                  {/* 4.4: what these settings do to one document, before a
+                      rebuild applies them to all of them. */}
+                  <div className="px-5 pb-5">
+                    <SplitPreview
+                      kbId={kb.id}
+                      documents={docs}
+                      settings={{
+                        chunk_strategy: draft.chunk_strategy,
+                        ...(Number(draft.chunk_target_tokens) >= 64 &&
+                          Number(draft.chunk_target_tokens) <= 4000 && {
+                            chunk_target_tokens: Number(draft.chunk_target_tokens),
+                          }),
+                        ...(draft.chunk_overlap_pct !== '' &&
+                          Number(draft.chunk_overlap_pct) >= 0 &&
+                          Number(draft.chunk_overlap_pct) <= 50 && {
+                            chunk_overlap_pct: Number(draft.chunk_overlap_pct),
+                          }),
+                      }}
+                    />
+                  </div>
                 </Section>
 
                 <Section

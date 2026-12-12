@@ -1297,3 +1297,32 @@ async def test_searching_a_draft_kb_is_refused(
     )
     assert resp.status_code == 409, resp.text
     assert resp.json()["error"]["code"] == "draft"
+
+
+# -- 5.2: what a workflow step is told ------------------------------------------
+
+
+async def test_a_step_on_a_draft_or_unbound_base_is_told_the_fix(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine, registry: PluginRegistry
+) -> None:
+    """A step pointed at a base that cannot be searched is configuration, so
+    it fails once with a sentence naming the base and what to do, rather than
+    retrying an error a run cannot fix."""
+    from tamtree_plugin_sdk.context import NodeConfigurationError
+    from tamtree_server.knowledge_retrieval import EngineRetriever
+
+    ws = await _seed_workspace(admin_engine)
+    draft = await _seed_kb(admin_engine, ws, status="draft")
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE knowledge_bases SET name = 'Handbook' WHERE id = :kb"), {"kb": draft}
+        )
+    retriever = EngineRetriever(_service(engine_role_engine, registry))
+    with pytest.raises(NodeConfigurationError, match="“Handbook” is still a draft"):
+        await retriever.search(ws, draft, "leave")
+
+    unbound = await _seed_kb(
+        admin_engine, ws, backing=None, vector_store="", vector_store_connection_id=None
+    )
+    with pytest.raises(NodeConfigurationError, match="Bind .* to a vector store"):
+        await retriever.search(ws, unbound, "leave")

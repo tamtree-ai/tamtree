@@ -112,6 +112,8 @@ async def test_both_shapes_carry_the_config_that_was_used() -> None:
             "embed_profile",
             "vector_store",
             "neighbor_radius",
+            "reranked",
+            "degraded",
         }
 
 
@@ -608,3 +610,36 @@ def test_write_node_manifests() -> None:
     # No `kb_id`: this node touches no knowledge base, which is what lets an
     # author inspect the pieces before anything is indexed.
     assert "kb_id" not in {param.name for param in chunk.params}
+
+
+async def test_used_says_whether_the_search_re_ranked_or_ran_short() -> None:
+    """5.2: `reranked` and `degraded` ride in `used`, and a search that ran
+    short is a warning on the step, not a quietly thinner answer."""
+    from tamtree_plugin_sdk.retrieval import RetrievalPayload, RetrievalUsed
+
+    ctx, retriever = _ctx(params={"output": "single"}, items=[Item.model_validate({"json": {}})])
+
+    async def degraded(*args: Any, **kwargs: Any) -> RetrievalPayload:
+        return RetrievalPayload(
+            chunks=[],
+            chunk_ids=[],
+            used=RetrievalUsed(
+                mode="hybrid",
+                k=5,
+                alpha=None,
+                distance_metric="cosine",
+                embed_profile="",
+                vector_store="memory",
+                reranked=True,
+                degraded=["rerank_unavailable"],
+            ),
+        )
+
+    retriever.search = degraded  # type: ignore[method-assign]
+    out = (await KnowledgeSearchNode().execute(ctx))["main"]
+    used = out[0].json_["used"]
+    assert used["reranked"] is True
+    assert used["degraded"] == ["rerank_unavailable"]
+    assert ctx.findings is not None
+    assert ctx.findings[0]["level"] == "warning"
+    assert "re-ranking was unavailable" in ctx.findings[0]["message"]

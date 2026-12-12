@@ -40,6 +40,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_engine.stores import ModelResolver
 from tamtree_kernel import PluginRegistry
 from tamtree_kernel.breaker import BreakerBoard
+from tamtree_plugin_sdk.context import NodeConfigurationError
 from tamtree_plugin_sdk.knowledge_provider import KnowledgeProvider
 from tamtree_plugin_sdk.pipeline import ConversationTurn, PipelineContext, QueryVariant
 from tamtree_plugin_sdk.retrieval import Citation, StageTrace
@@ -50,6 +51,7 @@ from tamtree_plugin_sdk.vectorstore import DEFAULT_DISTANCE_METRIC, Chunk
 
 from tamtree_server.context_packing import PackOrder
 from tamtree_server.db.tenant import set_tenant
+from tamtree_server.knowledge_errors import as_knowledge_error
 from tamtree_server.knowledge_generations import index_key
 from tamtree_server.knowledge_pipeline import StageRef, parse_query_pipeline
 from tamtree_server.knowledge_providers import (
@@ -292,6 +294,18 @@ class KnowledgeRetrievalService:
             return await source.provider.iter_chunks(workspace_id, kb_id)
         return None
 
+    async def kb_name(self, workspace_id: str, kb_id: str) -> str:
+        """The knowledge base's name for a message, or its id when there is
+        none to read (5.2)."""
+        async with self._engine.begin() as conn:
+            await set_tenant(conn, workspace_id)
+            name = (
+                await conn.execute(
+                    text("SELECT name FROM knowledge_bases WHERE id = :kb"), {"kb": kb_id}
+                )
+            ).scalar()
+        return str(name) if name else kb_id
+
     def model_context(self, workspace_id: str, kb_id: str) -> PipelineContext:
         """G1: a model call ledgered as this KB's query spend, as the query
         transforms make it."""
@@ -505,6 +519,35 @@ class EngineRetriever:
             )
         except KnowledgeBaseNotFoundError as error:
             raise LookupError(str(error)) from error
+        except KnowledgeBaseDraftError as error:
+            # 5.2: a step pointed at a knowledge base that cannot be searched
+            # is the workflow's configuration, worded as the fix. Not
+            # retryable: no attempt finishes a setup or picks a store.
+            name = await self._service.kb_name(workspace_id, kb_id)
+            raise NodeConfigurationError(
+                f"“{name}” is still a draft. Finish setting it up under Knowledge, then run"
+                " this again."
+            ) from error
+        except KnowledgeBaseUnboundError as error:
+            name = await self._service.kb_name(workspace_id, kb_id)
+            raise NodeConfigurationError(
+                f"Bind “{name}” to a vector store or a provider in its settings, then run"
+                " this again."
+            ) from error
+        except KnowledgeBaseRestrictedError as error:
+            name = await self._service.kb_name(workspace_id, kb_id)
+            raise NodeConfigurationError(
+                f"“{name}” is restricted to particular people, and this run has no end user"
+                f" to search for. {error}"
+            ) from error
+        except Exception as error:
+            # 5.2: a store that is down or refuses the connection's credentials
+            # is coded as an ingest's is (1.1): transient, or the credential's
+            # to fix, naming the connection. Anything else is left alone.
+            coded = as_knowledge_error(error)
+            if coded is None:
+                raise
+            raise coded from error
         return SdkRetrievalPayload(
             chunks=[
                 SdkRetrievedChunk(

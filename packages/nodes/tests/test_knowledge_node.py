@@ -12,6 +12,7 @@ from typing import Any
 import pytest
 from tamtree_nodes.knowledge_node import CheckNode, RetrieveNode
 from tamtree_plugin_sdk import Item
+from tamtree_plugin_sdk.context import NodeConfigurationError
 from tamtree_plugin_sdk.testing import FakeExecutionContext
 
 CHUNKS: dict[str, list[dict[str, Any]]] = {
@@ -154,8 +155,15 @@ async def test_real_overrides_reach_the_seam() -> None:
 
 
 async def test_retrieve_without_a_knowledge_base_says_so() -> None:
+    """5.2: a configuration error worded as the fix, not a retryable one."""
     ctx = _ctx(inputs={"main": _items({})}, params={"kb_id": "", "query": "q"})
-    with pytest.raises(ValueError, match="needs a knowledge base"):
+    with pytest.raises(NodeConfigurationError, match="Choose a knowledge base"):
+        await RetrieveNode().execute(ctx)
+
+
+async def test_retrieve_from_a_missing_knowledge_base_says_choose_another() -> None:
+    ctx = _ctx(inputs={"main": _items({})}, params={"kb_id": "gone", "query": "q"})
+    with pytest.raises(NodeConfigurationError, match="was not found in this workspace"):
         await RetrieveNode().execute(ctx)
 
 

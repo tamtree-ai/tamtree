@@ -298,6 +298,21 @@ class KnowledgeSearchNode:
         return {"main": results}
 
 
+#: 5.2: a search's `degraded` codes, in words for the step's warning.
+_DEGRADED_WORDS = {
+    "embed_unavailable:keyword": (
+        "the embedding model was unreachable, so it searched by keyword only"
+    ),
+    "rerank_unavailable": "re-ranking was unavailable, so results keep their search order",
+    "context_unavailable": "surrounding text could not be fetched",
+    "dense-only": "this store has no keyword search, so it searched by meaning only",
+}
+
+
+def _degraded_words(codes: list[str]) -> str:
+    return "; ".join(_DEGRADED_WORDS.get(code, code) for code in codes)
+
+
 def _kb_ids(kb_id: str, extra: object) -> list[str]:
     """The node's own base first, then any others it should search, once each."""
     others = [str(entry).strip() for entry in extra] if isinstance(extra, list) else []
@@ -325,7 +340,23 @@ def _shape(
         "embed_profile": payload.used.embed_profile,
         "vector_store": payload.used.vector_store,
         "neighbor_radius": payload.used.neighbor_radius,
+        # 5.2: how the search ran short, if it did, and whether it re-ranked —
+        # so a thin answer can be told from a degraded search.
+        "reranked": bool(getattr(payload.used, "reranked", False)),
+        "degraded": list(getattr(payload.used, "degraded", []) or []),
     }
+    if used["degraded"]:
+        ctx.report_findings(
+            [
+                {
+                    "level": "warning",
+                    "message": (
+                        f"The knowledge search ran short: {_degraded_words(used['degraded'])}."
+                    ),
+                    "check": "knowledge.degraded",
+                }
+            ]
+        )
     # D2: a federated search's matches each name their own base; a one-base
     # search's items keep exactly the shape they always had.
     federated = len(getattr(payload.used, "kb_ids", [])) > 1

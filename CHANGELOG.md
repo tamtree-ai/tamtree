@@ -127,6 +127,13 @@ section as the GitHub Release notes (see `RELEASING.md`).
   the "whole knowledge base as context" mode, test-question drafting and the
   coming passage browser need. Plugin authors: `ClientCache` (contracts
   2.16.0) is the shared, bounded client cache.
+- **Workflow knowledge steps say what to fix.** A search step pointed at a
+  knowledge base that is still a draft, has no store, is restricted, or was
+  deleted now fails once with a sentence naming the base and what to do,
+  instead of retrying. A store that is down or refuses its credentials is
+  reported as such, naming the connection. When a search ran short (no
+  embedding model, no re-ranking), the step's output says so in `used` and the
+  run shows a warning on the step.
 - **See how documents are split before changing it.** Settings › Splitting
   has a preview. Pick an uploaded document, or a sample file, and see the
   pieces the current settings make, with their sizes, headings and pages,

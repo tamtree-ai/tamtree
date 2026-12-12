@@ -23,6 +23,7 @@ import json
 from typing import Any, ClassVar, Literal
 
 from tamtree_plugin_sdk import ExecutionContext, Item, NodeManifest
+from tamtree_plugin_sdk.context import NodeConfigurationError
 
 from tamtree_nodes.utility import _item, _manifest
 
@@ -137,25 +138,33 @@ class RetrieveNode:
         for item in items:
             kb_id = str(ctx.param("kb_id", item) or "")
             if not kb_id:
-                raise ValueError("Search Knowledge needs a knowledge base to search")
+                # 5.2: configuration, not data — no retry points a step at a base.
+                raise NodeConfigurationError("Choose a knowledge base for this step to search.")
             query = str(ctx.param("query", item) or "")
             extra = ctx.param("kb_ids", item)
             others = (
                 [str(e).strip() for e in extra if str(e).strip()] if isinstance(extra, list) else []
             )
             bases = list(dict.fromkeys([kb_id, *others]))
-            hits = await ctx.knowledge_search(
-                kb_id,
-                query,
-                # D2: only when there is more than one, so a single-base search
-                # is the call it always was.
-                kb_ids=bases if len(bases) > 1 else None,
-                # 0 and "" are the editor's way of saying "leave it to the
-                # knowledge base"; the seam spells that None.
-                k=_positive_int(ctx.param("top_k", item)),
-                mode=str(ctx.param("mode", item) or "") or None,
-                min_score=_positive_float(ctx.param("min_score", item)),
-            )
+            try:
+                hits = await ctx.knowledge_search(
+                    kb_id,
+                    query,
+                    # D2: only when there is more than one, so a single-base search
+                    # is the call it always was.
+                    kb_ids=bases if len(bases) > 1 else None,
+                    # 0 and "" are the editor's way of saying "leave it to the
+                    # knowledge base"; the seam spells that None.
+                    k=_positive_int(ctx.param("top_k", item)),
+                    mode=str(ctx.param("mode", item) or "") or None,
+                    min_score=_positive_float(ctx.param("min_score", item)),
+                )
+            except LookupError as error:
+                # Deleted, or in another workspace — told apart by nobody (BC3).
+                raise NodeConfigurationError(
+                    f"Knowledge base {kb_id!r} was not found in this workspace."
+                    " It may have been deleted; choose another."
+                ) from error
             chunk_ids = [str(hit["id"]) for hit in hits]
             if shape == _CHUNKS_ON_ITEM:
                 out.append(_item({**item.json_, "chunks": hits, "chunk_ids": chunk_ids}, item))

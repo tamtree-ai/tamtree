@@ -10,8 +10,14 @@ section as the GitHub Release notes (see `RELEASING.md`).
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-12
+
 ### Changed
 
+- **Credentials has its own place in the sidebar.** It used to be a tab inside
+  Connections; it is now its own line under **Set up**, next to **Tools & MCP**
+  (the line that was called Connections). Old links to
+  `/tools?tab=credentials` still open the Credentials page.
 - **Simpler release bundle and first start.** `tamtree-docker.tar.gz` no
   longer carries `third-party-plugins.txt` or `.gitkeep`, which only matter
   when building from source. The Quick start now creates `.env` with one
@@ -198,5 +204,6 @@ Secure defaults in this release:
   [Known limitations](https://docs.tamtree.io/contributing/ship-it/deployment-review/)
   page.
 
-[Unreleased]: https://github.com/tamtree-ai/tamtree/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/tamtree-ai/tamtree/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/tamtree-ai/tamtree/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/tamtree-ai/tamtree/releases/tag/v0.1.0

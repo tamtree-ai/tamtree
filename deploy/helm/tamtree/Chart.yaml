@@ -9,8 +9,8 @@ description: |
   for demo/kind smoke behind an `enabled` toggle.
 type: application
 # Chart version — bump on chart changes. appVersion tracks the app release.
-version: 0.1.0
-appVersion: "0.1.0"
+version: 0.2.0
+appVersion: "0.2.0"
 kubeVersion: ">=1.27.0-0"
 home: https://github.com/tamtree/tamtree
 sources:

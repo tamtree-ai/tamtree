@@ -76,6 +76,7 @@ past row.
 | Version | Published | Apache-2.0 from | Notes |
 |---|---|---|---|
 | 0.1.0 | 2026-12-10 | 2028-12-10 | First public release (tag, GHCR image and chart). The source repository went public on 2026-12-09, before any release. |
+| 0.2.0 | 2026-12-12 | 2028-12-12 | Tag, GHCR image and chart, and GitHub Release, all on 2026-12-12. |
 
 ## Notes
 

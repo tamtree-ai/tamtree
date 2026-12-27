@@ -14,19 +14,25 @@ work is split where a human gate belongs —
 Put an approval step between the two to review the caption before it goes out.
 A container expires about 24 hours after it is created.
 
-**Why resumable rather than `video_url`.** The `video_url` form needs the video
-on a public server; Tamtree may run privately. The resumable form takes the
-bytes directly and is only offered by the Facebook Login variant of the API —
-which is why these nodes use the Meta (Page) credential.
+**Bytes first, a link when Meta gives up.** The resumable form takes the bytes
+directly, so it works where Tamtree runs privately; only the Facebook Login
+variant of the API offers it, which is why these nodes use the Meta (Page)
+credential. But Meta processes those bytes inside the upload request and often
+gives up after about 35 seconds (`UploadNotProcessed`). Then the step makes a
+new container from a short-lived `video_url`, which Meta fetches and processes
+in the background with no such limit. Where no public link can be made (files
+on local disk), it sends the bytes again to a new container instead.
 """
 
 from __future__ import annotations
 
-from typing import Any, ClassVar, override
+import asyncio
+from typing import Any, ClassVar, Final, override
 
 import httpx
 
 from tamtree_plugin_sdk import (
+    BinaryRef,
     ExecutionContext,
     Item,
     NodeConfigurationError,
@@ -35,6 +41,7 @@ from tamtree_plugin_sdk import (
     PollWait,
     ProgrammaticNode,
     StepExecutionError,
+    UrlSource,
 )
 
 from tamtree_social_publish._common import (
@@ -47,10 +54,13 @@ from tamtree_social_publish._common import (
 from tamtree_social_publish._meta import (
     CREDENTIAL_TYPE,
     RUPLOAD,
+    MetaAccess,
+    UploadNotProcessed,
     graph_get,
     graph_post,
     resolve_access,
     upload_bytes,
+    without_links,
 )
 from tamtree_social_publish.credentials import GRAPH_VERSION
 
@@ -58,6 +68,14 @@ __all__ = ["InstagramPublishReelNode", "InstagramUploadReelNode"]
 
 _CAPTION_MAX = 2200
 _HASHTAGS_MAX = 30
+
+#: Waits before each new container when Meta gives up on the bytes and no link
+#: can be made. One re-send: Meta takes about 40 seconds to give up, and a step
+#: has 120 by default. The failure is retryable, so 'Retry on fail' does the rest.
+_REUPLOAD_DELAYS_S: tuple[float, ...] = (10.0,)
+
+#: How long Meta may take to fetch a linked video.
+_LINK_EXPIRES_S: Final = 3600
 
 _POLL = PollWait(first_after_s=10.0, max_wait_s=1800.0)
 
@@ -136,7 +154,6 @@ class InstagramUploadReelNode(ProgrammaticNode):
             caption = _caption(ctx.param("caption", item=item))
             container: dict[str, str] = {
                 "media_type": "REELS",
-                "upload_type": "resumable",
                 "share_to_feed": "true"
                 if flag(ctx.param("share_to_feed", item=item), default=True)
                 else "false",
@@ -146,24 +163,9 @@ class InstagramUploadReelNode(ProgrammaticNode):
             offset = text(ctx.param("thumb_offset", item=item))
             if offset:
                 container["thumb_offset"] = offset
-            _, data = await read_video(ctx, item, text(ctx.param("binary_property", item=item)))
+            ref, data = await read_video(ctx, item, text(ctx.param("binary_property", item=item)))
 
-            created = await graph_post(
-                http,
-                f"{access.ig_user_id}/media",
-                access.token,
-                stage="creating the Instagram container",
-                data=container,
-            )
-            container_id = str(created.get("id") or "")
-            if not container_id:
-                raise StepExecutionError("Instagram created no container (no id).")
-            await upload_bytes(
-                http,
-                f"{RUPLOAD}/ig-api-upload/{GRAPH_VERSION}/{container_id}",
-                access.token,
-                data,
-            )
+            container_id = await _send_video(ctx, http, access, container, ref, data)
             uploaded.append(
                 {"container_id": container_id, "caption": caption, "size_bytes": len(data)}
             )
@@ -186,9 +188,10 @@ class InstagramUploadReelNode(ProgrammaticNode):
             )
             code = str(reply.get("status_code") or "")
             if code in ("ERROR", "EXPIRED"):
+                reason = without_links(str(reply.get("status") or "no reason given"))
                 raise NodeConfigurationError(
                     f"Instagram could not process container {entry['container_id']} "
-                    f"({code}): {reply.get('status') or 'no reason given'}."
+                    f"({code}): {reason}."
                 )
             if code not in ("FINISHED", "PUBLISHED"):
                 return PollOutcome(done=False)
@@ -210,6 +213,67 @@ class InstagramUploadReelNode(ProgrammaticNode):
             for entry in containers
         ]
         return PollOutcome(done=True, output={"main": items})
+
+
+async def _create_container(
+    http: httpx.AsyncClient, access: MetaAccess, fields: dict[str, str]
+) -> str:
+    created = await graph_post(
+        http,
+        f"{access.ig_user_id}/media",
+        access.token,
+        stage="creating the Instagram container",
+        data=fields,
+    )
+    container_id = str(created.get("id") or "")
+    if not container_id:
+        raise StepExecutionError("Instagram created no container (no id).")
+    return container_id
+
+
+async def _public_link(ctx: ExecutionContext, ref: BinaryRef) -> str:
+    """An https link Meta can fetch the video from, or `""` where none can be made.
+
+    Only a link Tamtree signs for this: an attachment that is itself another
+    service's link would hand Meta that link, with an expiry and access that are
+    not ours to give."""
+    if isinstance(ref.source, UrlSource):
+        return ""
+    try:
+        url = (await ctx.binary_url(ref, expires_s=_LINK_EXPIRES_S)).url
+    except (NodeConfigurationError, StepExecutionError):
+        return ""
+    return url if url.startswith("https://") else ""
+
+
+async def _send_video(
+    ctx: ExecutionContext,
+    http: httpx.AsyncClient,
+    access: MetaAccess,
+    fields: dict[str, str],
+    ref: BinaryRef,
+    data: bytes,
+) -> str:
+    """The id of a container holding the video. Containers are invisible until
+    published, so one abandoned on the way costs nothing."""
+    for delay in (*_REUPLOAD_DELAYS_S, None):
+        container_id = await _create_container(http, access, {**fields, "upload_type": "resumable"})
+        try:
+            await upload_bytes(
+                http,
+                f"{RUPLOAD}/ig-api-upload/{GRAPH_VERSION}/{container_id}",
+                access.token,
+                data,
+            )
+            return container_id
+        except UploadNotProcessed:
+            link = await _public_link(ctx, ref)
+            if link:
+                return await _create_container(http, access, {**fields, "video_url": link})
+            if delay is None:
+                raise
+            await asyncio.sleep(delay)
+    raise AssertionError("unreachable")  # the last pass returns or raises
 
 
 class InstagramPublishReelNode(ProgrammaticNode):

@@ -9,22 +9,25 @@ Page token, so most scripts open with `_page()`.
 from __future__ import annotations
 
 from typing import Any
-from urllib.parse import parse_qs
+from urllib.parse import parse_qs, quote
 
 import httpx
 import pytest
 from tamtree_plugin_sdk import (
     BinaryRef,
+    EnvelopeBinary,
     Item,
     Node,
     NodeConfigurationError,
     StepExecutionError,
     StepSuspended,
+    UrlSource,
 )
 from tamtree_plugin_sdk.testing import FakeExecutionContext, NodeContract, NodeTestKit
 from tamtree_plugin_sdk.testing.node_test_kit import FakeContext
 
 import tamtree_social_publish._meta as meta
+import tamtree_social_publish.instagram as instagram
 from tamtree_social_publish import (
     META_CREDENTIAL_TYPE,
     FacebookUploadReelNode,
@@ -106,6 +109,7 @@ async def _suspend(kit: NodeTestKit) -> StepSuspended:
 @pytest.fixture(autouse=True)
 def _no_backoff(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(meta, "_UPLOAD_RETRY_DELAYS_S", (0.0, 0.0))
+    monkeypatch.setattr(instagram, "_REUPLOAD_DELAYS_S", (0.0,))
 
 
 def test_credential_type_is_a_bearer_token_with_a_page() -> None:
@@ -378,6 +382,99 @@ async def test_instagram_poll_reports_a_rejected_video() -> None:
     kit.state({"containers": [{"container_id": "c1", "caption": "", "size_bytes": 10}]})
     with pytest.raises(NodeConfigurationError, match="bad codec"):
         await kit.poll()
+
+
+def _not_processed() -> httpx.Response:
+    info = {
+        "retriable": False,
+        "type": "ProcessingFailedError",
+        "message": "Request processing failed",
+    }
+    return httpx.Response(400, json={"debug_info": info})
+
+
+async def test_instagram_hands_meta_a_link_when_it_gives_up_on_the_bytes() -> None:
+    kit = _kit(
+        InstagramUploadReelNode(),
+        [_page(), _ok(id="c1"), _not_processed(), _ok(id="c2")],
+        caption="Hi",
+    )
+    suspended = await _suspend(kit)
+    assert _form(kit.requests[3]) == {
+        "media_type": "REELS",
+        "share_to_feed": "true",
+        "caption": "Hi",
+        "video_url": "https://binaries.test/ws/ws_test/binary/b1?expires=3600",
+    }
+    assert [c["container_id"] for c in suspended.state["containers"]] == ["c2"]
+
+
+@pytest.mark.parametrize("link", [None, "http://minio:9000/clip"])
+async def test_instagram_resends_to_a_new_container_without_a_public_link(
+    monkeypatch: pytest.MonkeyPatch, link: str | None
+) -> None:
+    async def binary_url(self: Any, ref: BinaryRef, *, expires_s: int = 900) -> EnvelopeBinary:
+        if link is None:
+            raise NodeConfigurationError("files are on local disk")
+        return EnvelopeBinary(url=link)
+
+    monkeypatch.setattr(FakeExecutionContext, "binary_url", binary_url)
+    kit = _kit(
+        InstagramUploadReelNode(),
+        [_page(), _ok(id="c1"), _not_processed(), _ok(id="c2"), _ok()],
+    )
+    suspended = await _suspend(kit)
+    assert kit.requests[4].url.path.endswith("/c2")
+    assert [c["container_id"] for c in suspended.state["containers"]] == ["c2"]
+
+    refused = [r for n in range(2) for r in (_ok(id=f"c{n}"), _not_processed())]
+    kit = _kit(InstagramUploadReelNode(), [_page(), *refused])
+    with pytest.raises(StepExecutionError, match="nothing was published"):
+        await kit.run()
+
+
+async def test_instagram_never_passes_on_another_services_link() -> None:
+    ref = _ref().model_copy(
+        update={"source": UrlSource(kind="url", url="https://files.example/v?token=t")}
+    )
+    kit = _kit(
+        InstagramUploadReelNode(),
+        [_page(), _ok(id="c1"), _not_processed(), _ok(id="c2"), _ok()],
+        items=[Item.model_validate({"json": {}, "binary": {"media": ref}})],
+    )
+    await _suspend(kit)
+    assert _form(kit.requests[3])["upload_type"] == "resumable"
+    assert all(b"files.example" not in r.content for r in kit.requests)
+
+
+_SIGNED = "https://bucket.s3.amazonaws.com/ws/v.bin?X-Amz-Credential=AK&X-Amz-Signature=SECRET"
+
+
+@pytest.mark.parametrize(
+    "quoted",
+    [
+        _SIGNED,
+        _SIGNED.replace("/", "\\/"),
+        quote(_SIGNED, safe=""),
+        _SIGNED.removeprefix("https://"),
+    ],
+)
+async def test_a_signed_link_never_reaches_the_error(quoted: str) -> None:
+    kit = _kit(
+        InstagramUploadReelNode(),
+        [_page(), _ok(id="c1"), _not_processed(), _meta_error(400, 100, f"Cannot fetch {quoted}")],
+    )
+    with pytest.raises(NodeConfigurationError, match="Cannot fetch") as refused:
+        await kit.run()
+    assert "SECRET" not in str(refused.value)
+
+    kit = _kit(
+        InstagramUploadReelNode(), [_page(), _ok(status_code="ERROR", status=f"Failed: {quoted}")]
+    )
+    kit.state({"containers": [{"container_id": "c1", "caption": "", "size_bytes": 10}]})
+    with pytest.raises(NodeConfigurationError, match="Failed") as failed:
+        await kit.poll()
+    assert "SECRET" not in str(failed.value)
 
 
 async def test_instagram_needs_a_linked_account() -> None:

@@ -264,6 +264,15 @@ section as the GitHub Release notes (see `RELEASING.md`).
 
 ### Fixed
 
+- **Instagram uploads recover from `ProcessingFailedError`.** Meta often gives
+  up on a video sent to it directly, although nothing is wrong with the file.
+  When that happens, **Instagram — Upload reel** now gives Meta a link to fetch
+  the video from, valid for an hour, if your files are on S3 or another public
+  S3-compatible store. With files on local disk it sends the video once more,
+  and **Retry on fail** on the step now works for this error;
+  [moving files to
+  S3](https://docs.tamtree.io/self-hosting/keep-it-running/move-files-to-s3/)
+  is more reliable.
 - **The Trust page warns when your AI reviewer can't run.** A judge model
   that was deleted, or that has no key, used to skip the deeper checks without
   a word. The banner at the top of **Trust** now says the checks are skipped

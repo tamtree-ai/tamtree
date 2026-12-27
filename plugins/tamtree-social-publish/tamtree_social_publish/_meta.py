@@ -22,6 +22,7 @@ the ones that must never repeat — see the node modules.
 from __future__ import annotations
 
 import asyncio
+import re
 from dataclasses import dataclass
 from typing import Any, Final
 
@@ -36,12 +37,14 @@ __all__ = [
     "GRAPH",
     "RUPLOAD",
     "MetaAccess",
+    "UploadNotProcessed",
     "auth_headers",
     "graph_get",
     "graph_post",
     "refusal",
     "resolve_access",
     "upload_bytes",
+    "without_links",
 ]
 
 CREDENTIAL_TYPE: Final = "meta_system_user"
@@ -64,12 +67,39 @@ class MetaAccess:
     ig_user_id: str
 
 
+class UploadNotProcessed(StepExecutionError):
+    """The upload host took the bytes, then gave up processing them.
+
+    Meta processes a video inside the upload request and drops it after roughly
+    35 seconds with `ProcessingFailedError`. The reply says `retriable: false`,
+    but the same file often goes through in a new upload session, so this is a
+    transient failure: the file is not the problem.
+    """
+
+
 def auth_headers(token: str) -> dict[str, str]:
     return {"Authorization": f"OAuth {token}"}
 
 
+#: A link in Meta's text, also when JSON-escaped or percent-encoded, and any
+#: S3 signature parameter left without its scheme.
+_LINK: Final = re.compile(r"(?:https?(?::|%3A)|X-Amz-)[^\s\"'<>]+", re.IGNORECASE)
+
+
+def without_links(message: str) -> str:
+    """Meta's text with every link removed. It may quote the signed link a video
+    was offered from, which works for anyone who holds it, and this text is
+    stored with the run."""
+    return _LINK.sub("[link removed]", message)
+
+
 def _meta_error(response: httpx.Response) -> tuple[int, str]:
     """`(code, message)` from a Graph error body, tolerant of any shape."""
+    code, message = _read_error(response)
+    return code, without_links(message)
+
+
+def _read_error(response: httpx.Response) -> tuple[int, str]:
     try:
         body: Any = response.json()
     except ValueError:
@@ -83,6 +113,17 @@ def _meta_error(response: httpx.Response) -> tuple[int, str]:
         code = 0
     message = str(error.get("error_user_msg") or error.get("message") or "")
     return code, message
+
+
+def _processing_failed(response: httpx.Response) -> bool:
+    """Whether this is the upload host's `ProcessingFailedError`, which comes in
+    `debug_info` rather than in a Graph `error` body."""
+    try:
+        body: Any = response.json()
+    except ValueError:
+        return False
+    info = body.get("debug_info") if isinstance(body, dict) else None
+    return isinstance(info, dict) and info.get("type") == "ProcessingFailedError"
 
 
 def refusal(response: httpx.Response, *, stage: str, retryable: bool = True) -> Exception:
@@ -206,7 +247,8 @@ async def upload_bytes(http: httpx.AsyncClient, url: str, token: str, data: byte
 
     Re-sent from the start after a dropped connection or a 5xx: the session is
     not visible to anyone until a later finish/publish call, so a repeat upload
-    cannot post twice.
+    cannot post twice. `UploadNotProcessed` ends this session: the caller opens
+    a new one.
     """
     headers = {
         **auth_headers(token),
@@ -234,6 +276,12 @@ async def upload_bytes(http: httpx.AsyncClient, url: str, token: str, data: byte
         if response.status_code >= 500:
             last_error = f"HTTP {response.status_code}"
             continue
+        if _processing_failed(response):
+            raise UploadNotProcessed(
+                "Meta received the video but did not finish processing it "
+                "(ProcessingFailedError). This usually passes: nothing was published, so "
+                "run the step again."
+            )
         raise refusal(response, stage="uploading the video")
     raise StepExecutionError(
         f"Could not upload the video to Meta after {len(_UPLOAD_RETRY_DELAYS_S) + 1} "
